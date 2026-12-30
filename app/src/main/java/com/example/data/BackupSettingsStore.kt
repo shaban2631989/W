@@ -85,7 +85,8 @@ data class BackupPreferences(
     val homeCustomShortcutsJson: String = "",
     val sideDockToolsJson: String = "",
     val overdueGraceDays: Int = 7,
-    val showOverdueBanner: Boolean = true
+    val showOverdueBanner: Boolean = true,
+    val geminiUserApiKey: String = ""
 ) {
     val isTelegramConfigured: Boolean
         get() = telegramBotToken.isNotBlank() && telegramChatId.isNotBlank()
@@ -162,6 +163,7 @@ class BackupSettingsStore(private val context: Context) {
         val SIDE_DOCK_TOOLS = stringPreferencesKey("side_dock_tools_json")
         val OVERDUE_GRACE_DAYS = intPreferencesKey("app_overdue_grace_days")
         val SHOW_OVERDUE_BANNER = booleanPreferencesKey("app_show_overdue_banner")
+        val GEMINI_USER_API_KEY = stringPreferencesKey("gemini_user_api_key")
     }
 
     private fun readPrefs(prefs: androidx.datastore.preferences.core.Preferences): BackupPreferences =
@@ -211,7 +213,8 @@ class BackupSettingsStore(private val context: Context) {
             homeCustomShortcutsJson = prefs[Keys.HOME_CUSTOM_SHORTCUTS] ?: "",
             sideDockToolsJson = prefs[Keys.SIDE_DOCK_TOOLS] ?: "",
             overdueGraceDays = prefs[Keys.OVERDUE_GRACE_DAYS] ?: 7,
-            showOverdueBanner = prefs[Keys.SHOW_OVERDUE_BANNER] ?: true
+            showOverdueBanner = prefs[Keys.SHOW_OVERDUE_BANNER] ?: true,
+            geminiUserApiKey = prefs[Keys.GEMINI_USER_API_KEY] ?: ""
         )
 
     val preferencesFlow: Flow<BackupPreferences> = context.backupDataStore.data.map(::readPrefs)
@@ -267,6 +270,7 @@ class BackupSettingsStore(private val context: Context) {
             prefs[Keys.SIDE_DOCK_TOOLS] = updated.sideDockToolsJson.take(8000)
             prefs[Keys.OVERDUE_GRACE_DAYS] = updated.overdueGraceDays.coerceIn(1, 365)
             prefs[Keys.SHOW_OVERDUE_BANNER] = updated.showOverdueBanner
+            prefs[Keys.GEMINI_USER_API_KEY] = updated.geminiUserApiKey.trim().take(256)
         }
     }
 

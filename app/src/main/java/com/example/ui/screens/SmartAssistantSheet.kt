@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -38,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
@@ -72,6 +74,8 @@ private val QUICK_PROMPTS = listOf(
 fun SmartAssistantSheet(
     messages: List<AssistantChatMessage>,
     uiState: AssistantUiState,
+    hasCustomApiKey: Boolean = false,
+    onOpenSettings: () -> Unit = {},
     onSendQuestion: (String) -> Unit,
     onClearChat: () -> Unit,
     onDismiss: () -> Unit
@@ -123,9 +127,17 @@ fun SmartAssistantSheet(
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "تحليل فوري للمبيعات والأرباح والمخزون والديون",
+                        text = if (hasCustomApiKey) {
+                            "متصل بمفتاح Gemini الشخصي • تحليل فوري للمحل"
+                        } else {
+                            "تحليل فوري للمبيعات والأرباح والمخزون والديون"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (hasCustomApiKey) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
                 if (messages.isNotEmpty()) {
@@ -208,7 +220,8 @@ fun SmartAssistantSheet(
                             ChatBubble(
                                 text = msg.text,
                                 isUser = msg.isUser,
-                                isError = msg.isError
+                                isError = msg.isError,
+                                onOpenSettings = if (msg.isError) onOpenSettings else null
                             )
                         }
                         when (uiState) {
@@ -300,7 +313,8 @@ fun SmartAssistantSheet(
 private fun ChatBubble(
     text: String,
     isUser: Boolean,
-    isError: Boolean
+    isError: Boolean,
+    onOpenSettings: (() -> Unit)? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -323,28 +337,49 @@ private fun ChatBubble(
             } else null,
             modifier = Modifier.widthIn(max = 310.dp)
         ) {
-            Row(
+            Column(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (isError) {
-                    Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.size(16.dp)
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isError) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = when {
+                            isError -> MaterialTheme.colorScheme.onErrorContainer
+                            isUser -> Color.White
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
                     )
                 }
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = when {
-                        isError -> MaterialTheme.colorScheme.onErrorContainer
-                        isUser -> Color.White
-                        else -> MaterialTheme.colorScheme.onSurface
+                if (isError && onOpenSettings != null && ("الإعدادات" in text || "App Check" in text || "Gemini API" in text)) {
+                    OutlinedButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("assistant_error_open_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Key,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("إدخال مفتاح Gemini في الإعدادات")
                     }
-                )
+                }
             }
         }
     }

@@ -908,6 +908,11 @@ private fun AuthenticatedCashierApp(
         SmartAssistantSheet(
             messages = assistantMessages,
             uiState = assistantUiState,
+            hasCustomApiKey = backupPrefs.geminiUserApiKey.isNotBlank(),
+            onOpenSettings = {
+                showSmartAssistantSheet = false
+                currentTab = CashierTab.SETTINGS
+            },
             onSendQuestion = { q ->
                 smartAssistantViewModel.askQuestion(
                     question = q,
@@ -917,7 +922,8 @@ private fun AuthenticatedCashierApp(
                     invoices = invoices,
                     expenses = expenses,
                     payments = payments,
-                    context = context.applicationContext
+                    context = context.applicationContext,
+                    customApiKey = backupPrefs.geminiUserApiKey
                 )
             },
             onClearChat = smartAssistantViewModel::clearConversation,

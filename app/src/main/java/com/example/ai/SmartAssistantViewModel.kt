@@ -31,6 +31,7 @@ import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -39,10 +40,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
 import java.util.Calendar
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 private const val TAG = "SmartAssistantVM"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
@@ -78,16 +88,30 @@ sealed interface AssistantUiState {
 
 class SmartAssistantViewModel : ViewModel() {
 
+    private val systemPromptText: String = """
+        أنت المساعد الذكي لتطبيق «كاشير بلس للدواجن».
+        تحدث دائماً باللغة العربية الواضحة والمختصرة والعملية، واستخدم الأرقام العربية الشرقية (٠١٢٣٤٥٦٧٨٩) عند عرض المبالغ والكميات.
+        مهمتك تحليل بيانات المحل الحقيقية (المبيعات، الأرباح، المصروفات، النافق، المخزون، ديون العملاء وأرصدة الموردين) وتقديم إجابات دقيقة وتوصيات مباشرة لصاحب المحل.
+        لا تخترع أرقاماً غير موجودة في البيانات المرسلة، وإذا لم توجد بيانات كافية اذكر ذلك بوضوح.
+    """.trimIndent()
+
     private val systemPrompt: Content = content {
-        text(
-            """
-            أنت المساعد الذكي لتطبيق «كاشير بلس للدواجن».
-            تحدث دائماً باللغة العربية الواضحة والمختصرة والعملية، واستخدم الأرقام العربية الشرقية (٠١٢٣٤٥٦٧٨٩) عند عرض المبالغ والكميات.
-            مهمتك تحليل بيانات المحل الحقيقية (المبيعات، الأرباح، المصروفات، النافق، المخزون، ديون العملاء وأرصدة الموردين) وتقديم إجابات دقيقة وتوصيات مباشرة لصاحب المحل.
-            لا تخترع أرقاماً غير موجودة في البيانات المرسلة، وإذا لم توجد بيانات كافية اذكر ذلك بوضوح.
-            """.trimIndent()
-        )
+        text(systemPromptText)
     }
+
+    private val directHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(35, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private class UserApiKeyException(
+        val httpCode: Int,
+        val isInvalidKey: Boolean,
+        message: String
+    ) : Exception(message)
 
     private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
@@ -109,6 +133,7 @@ class SmartAssistantViewModel : ViewModel() {
     }
 
     private val history = mutableListOf<Content>()
+    private val directHistory = mutableListOf<Pair<String, String>>()
 
     private val _messages = MutableStateFlow<List<AssistantChatMessage>>(emptyList())
     val messages: StateFlow<List<AssistantChatMessage>> = _messages.asStateFlow()
@@ -148,8 +173,107 @@ class SmartAssistantViewModel : ViewModel() {
 
     fun clearConversation() {
         history.clear()
+        directHistory.clear()
         _messages.value = emptyList()
         _uiState.value = AssistantUiState.Idle
+    }
+
+    private suspend fun askWithUserApiKey(apiKey: String, fullPrompt: String): String {
+        val models = listOf("gemini-3-flash-preview", "gemini-3.1-flash-lite")
+        var lastError: Exception? = null
+        for ((index, modelName) in models.withIndex()) {
+            val timeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+            try {
+                return withTimeout(timeoutMs) {
+                    callGeminiRestModel(
+                        apiKey = apiKey,
+                        modelName = modelName,
+                        fullPrompt = fullPrompt
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                Log.w(TAG, "Direct API model $modelName timed out", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: UserApiKeyException) {
+                if (e.isInvalidKey) throw e
+                lastError = e
+                Log.w(TAG, "Direct API model $modelName failed (${e.httpCode}); trying fallback", e)
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(TAG, "Direct API model $modelName failed; trying fallback", e)
+            }
+        }
+        throw lastError ?: IOException("تعذر الاتصال بخدمة Gemini.")
+    }
+
+    private suspend fun callGeminiRestModel(
+        apiKey: String,
+        modelName: String,
+        fullPrompt: String
+    ): String = withContext(Dispatchers.IO) {
+        val contents = JSONArray()
+        directHistory.forEach { (role, text) ->
+            contents.put(
+                JSONObject().apply {
+                    put("role", role)
+                    put("parts", JSONArray().put(JSONObject().put("text", text)))
+                }
+            )
+        }
+        contents.put(
+            JSONObject().apply {
+                put("role", "user")
+                put("parts", JSONArray().put(JSONObject().put("text", fullPrompt)))
+            }
+        )
+
+        val payload = JSONObject().apply {
+            put(
+                "system_instruction",
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPromptText)))
+            )
+            put("contents", contents)
+        }.toString()
+
+        val request = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent")
+            .addHeader("Content-Type", "application/json")
+            .addHeader("x-goog-api-key", apiKey.trim())
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        directHttpClient.newCall(request).execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val errMsg = runCatching {
+                    JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
+                }.getOrDefault("").ifBlank { rawBody.take(180) }
+                val lower = errMsg.lowercase()
+                val invalidKey = response.code in listOf(400, 401, 403) &&
+                    ("api key" in lower || "api_key" in lower || "key not valid" in lower || "permission" in lower)
+                throw UserApiKeyException(
+                    httpCode = response.code,
+                    isInvalidKey = invalidKey,
+                    message = errMsg.ifBlank { "HTTP ${response.code}" }
+                )
+            }
+            val json = JSONObject(rawBody)
+            val candidates = json.optJSONArray("candidates") ?: return@use ""
+            if (candidates.length() == 0) return@use ""
+            val parts = candidates.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?: return@use ""
+            buildString {
+                for (i in 0 until parts.length()) {
+                    val partText = parts.optJSONObject(i)?.optString("text").orEmpty()
+                    if (partText.isNotEmpty()) append(partText)
+                }
+            }.trim()
+        }
     }
 
     private suspend fun probeAppCheckTokenDiagnostic(): String? {
@@ -174,15 +298,17 @@ class SmartAssistantViewModel : ViewModel() {
         invoices: List<Invoice>,
         expenses: List<Expense>,
         payments: List<CustomerPayment>,
-        context: Context? = null
+        context: Context? = null,
+        customApiKey: String = ""
     ) {
         val cleanQuestion = question.trim()
         if (cleanQuestion.isEmpty()) return
+        val trimmedUserKey = customApiKey.trim()
 
         _messages.value = _messages.value + AssistantChatMessage(isUser = true, text = cleanQuestion)
         _uiState.value = AssistantUiState.Loading
 
-        if (context != null) {
+        if (trimmedUserKey.isEmpty() && context != null) {
             when (val initResult = ensureFirebaseInitializedWithDiagnostics(context)) {
                 is FirebaseInitResult.Ready -> configureAppCheck(context, null)
                 is FirebaseInitResult.MissingConfig -> {
@@ -218,25 +344,36 @@ class SmartAssistantViewModel : ViewModel() {
 
         viewModelScope.launch {
             try {
-                val replyText = runWithFallback { model ->
-                    val chat = model.startChat(history = history.toList())
-                    val buffer = StringBuilder()
-                    chat.sendMessageStream(fullPrompt).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            buffer.append(delta)
-                            _uiState.value = AssistantUiState.Streaming(buffer.toString())
+                val replyText = if (trimmedUserKey.isNotEmpty()) {
+                    askWithUserApiKey(trimmedUserKey, fullPrompt)
+                } else {
+                    runWithFallback { model ->
+                        val chat = model.startChat(history = history.toList())
+                        val buffer = StringBuilder()
+                        chat.sendMessageStream(fullPrompt).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) {
+                                buffer.append(delta)
+                                _uiState.value = AssistantUiState.Streaming(buffer.toString())
+                            }
                         }
+                        buffer.toString()
                     }
-                    buffer.toString()
                 }
 
                 if (replyText.isNotBlank()) {
-                    history.add(content("user") { text(fullPrompt) })
-                    history.add(content("model") { text(replyText) })
-                    // Keep history bounded so prompts remain fast and compact
-                    while (history.size > 12) {
-                        history.removeAt(0)
+                    if (trimmedUserKey.isNotEmpty()) {
+                        directHistory.add("user" to fullPrompt)
+                        directHistory.add("model" to replyText)
+                        while (directHistory.size > 12) {
+                            directHistory.removeAt(0)
+                        }
+                    } else {
+                        history.add(content("user") { text(fullPrompt) })
+                        history.add(content("model") { text(replyText) })
+                        while (history.size > 12) {
+                            history.removeAt(0)
+                        }
                     }
                     _messages.value = _messages.value + AssistantChatMessage(isUser = false, text = replyText)
                     _uiState.value = AssistantUiState.Idle
@@ -252,6 +389,18 @@ class SmartAssistantViewModel : ViewModel() {
                 _uiState.value = AssistantUiState.Error(msg)
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: UserApiKeyException) {
+                Log.e(TAG, "User Gemini API key request failed (${e.httpCode})", e)
+                val msg = when {
+                    e.isInvalidKey ->
+                        "مفتاح Gemini API المدخل في الإعدادات غير صحيح أو منتهي الصلاحية. تأكد من نسخه بشكل كامل من Google AI Studio."
+                    e.httpCode == 429 ->
+                        "تم الوصول إلى حد الاستخدام المؤقت لمفتاح Gemini API. يرجى الانتظار دقيقة ثم المحاولة."
+                    else ->
+                        "تعذر الاتصال بـ Gemini عبر المفتاح المخصص (${e.message})."
+                }
+                _messages.value = _messages.value + AssistantChatMessage(isUser = false, text = msg, isError = true)
+                _uiState.value = AssistantUiState.Error(msg)
             } catch (e: Exception) {
                 Log.e(TAG, "Assistant generation failed", e)
                 val raw = e.message.orEmpty().lowercase()
@@ -260,15 +409,17 @@ class SmartAssistantViewModel : ViewModel() {
                         val tokenDiagnostic = probeAppCheckTokenDiagnostic()
                         val detail = e.message?.trim()?.take(140)?.takeIf { it.isNotBlank() }
                         buildString {
-                            append("تم رفض التحقق الأمني (App Check). تأكد من تحديث التطبيق لأحدث نسخة أو تفعيل التحقق في Firebase.")
+                            if (com.example.BuildConfig.DEBUG && appCheckActiveProviderLabel.startsWith("Recaptcha")) {
+                                append("المساعد الذكي محمي بنظام التحقق الأمني (App Check) ولا يقبل نسخ Debug المثبتة يدوياً. يمكنك إدخال مفتاح Gemini API مجاني من الإعدادات لتشغيله على أي هاتف.")
+                            } else {
+                                append("تم رفض التحقق الأمني (App Check). تأكد من تشغيل التطبيق من معاينة AI Studio أو إضافة مفتاح Gemini API في الإعدادات.")
+                            }
                             if (detail != null) append("\n($detail)")
-                            append("\n[المزود: $appCheckActiveProviderLabel")
-                            if (!tokenDiagnostic.isNullOrBlank()) append(" • $tokenDiagnostic")
-                            append("]")
+                            if (!tokenDiagnostic.isNullOrBlank()) append("\n[$appCheckActiveProviderLabel • $tokenDiagnostic]")
                         }
                     }
                     "default firebaseapp is not initialized" in raw ->
-                        "هذه النسخة المثبتة من التطبيق تم بناؤها بدون ملف إعدادات Firebase (google-services.json)، لذلك لا يعمل المساعد الذكي فيها. حمّل أحدث نسخة APK مباشرة من AI Studio أو أضف الملف عند البناء على GitHub."
+                        "هذه النسخة المثبتة من التطبيق تم بناؤها بدون ملف إعدادات Firebase (google-services.json)، لذلك لا يعمل المساعد الذكي فيها. حمّل أحدث نسخة APK مباشرة من AI Studio أو أضف مفتاح Gemini API في الإعدادات."
                     "unable to resolve host" in raw || "network" in raw || "timeout" in raw || "failed to connect" in raw ->
                         "لا يوجد اتصال بالإنترنت حالياً. يرجى الاتصال والمحاولة مرة أخرى."
                     "429" in raw || "quota" in raw || "resource_exhausted" in raw ->

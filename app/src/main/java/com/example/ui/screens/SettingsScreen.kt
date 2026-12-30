@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDone
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Palette
@@ -55,6 +57,8 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -86,6 +90,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.net.Uri
@@ -154,6 +160,10 @@ fun SettingsScreen(
     var overdueGraceDays by remember(prefs.overdueGraceDays) {
         mutableStateOf(prefs.overdueGraceDays.toString())
     }
+    var geminiApiKey by remember(prefs.geminiUserApiKey) {
+        mutableStateOf(prefs.geminiUserApiKey)
+    }
+    var showGeminiKey by remember { mutableStateOf(false) }
 
     LaunchedEffect(store.updatedAt) {
         storeName = store.storeName
@@ -747,6 +757,118 @@ fun SettingsScreen(
                     onClick = onPrintFullBackupPdf,
                     testTag = "settings_print_full_pdf_row"
                 )
+            }
+        }
+
+        // Section 4.5: Smart Assistant Gemini API Key
+        item {
+            SettingsGroupCard(
+                title = "المساعد الذكي (مفتاح Gemini الخاص)",
+                icon = Icons.Rounded.AutoAwesome,
+                iconTint = MaterialTheme.colorScheme.primary
+            ) {
+                Text(
+                    text = "إذا كان حقل المفتاح فارغاً، يستخدم التطبيق التحقق التلقائي (يعمل داخل AI Studio أو عند النشر على متجر Play). لتشغيل المساعد الذكي مباشرة على أي نسخة APK مثبتة على الهاتف، أضف مفتاح Gemini المجاني الخاص بك هنا.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = geminiApiKey,
+                    onValueChange = { geminiApiKey = it },
+                    label = { Text("مفتاح Gemini API (اختياري)") },
+                    placeholder = { Text("AIza...") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Key,
+                            contentDescription = null
+                        )
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { showGeminiKey = !showGeminiKey }) {
+                            Icon(
+                                imageVector = if (showGeminiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showGeminiKey) "إخفاء المفتاح" else "إظهار المفتاح"
+                            )
+                        }
+                    },
+                    visualTransformation = if (showGeminiKey) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    singleLine = true,
+                    supportingText = {
+                        Text(
+                            text = if (prefs.geminiUserApiKey.isNotBlank()) {
+                                "المفتاح الخاص مفعّل حالياً على هذا الهاتف"
+                            } else {
+                                "الحالة: الوضع التلقائي الافتراضي"
+                            },
+                            color = if (prefs.geminiUserApiKey.isNotBlank()) {
+                                WhatsAppGreen
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_gemini_api_key_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val trimmed = geminiApiKey.trim()
+                            geminiApiKey = trimmed
+                            onUpdatePrefs { it.copy(geminiUserApiKey = trimmed) }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_save_gemini_key_button")
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("حفظ المفتاح")
+                    }
+                    if (geminiApiKey.isNotBlank() || prefs.geminiUserApiKey.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                geminiApiKey = ""
+                                onUpdatePrefs { it.copy(geminiUserApiKey = "") }
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_clear_gemini_key_button")
+                        ) {
+                            Text("مسح")
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            uriHandler.openUri("https://aistudio.google.com/apikey")
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_get_gemini_key_link")
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("إنشاء مفتاح مجاني من Google AI Studio")
+                }
             }
         }
 
