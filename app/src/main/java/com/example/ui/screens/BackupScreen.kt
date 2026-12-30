@@ -61,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.example.data.parseNumberInput
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -871,7 +872,7 @@ fun BackupScreen(
                                     storeName = storeName.trim(),
                                     phone = storePhone.trim(),
                                     currency = storeCurrency.trim().ifEmpty { "ج.م" },
-                                    defaultCrateWeightKg = defaultCrateKg.toDoubleOrNull() ?: 5.5
+                                    defaultCrateWeightKg = parseNumberInput(defaultCrateKg) ?: 5.5
                                 )
                             )
                         },

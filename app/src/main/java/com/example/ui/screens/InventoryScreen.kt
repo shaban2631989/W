@@ -59,8 +59,13 @@ import androidx.compose.ui.unit.dp
 import com.example.data.PoultryProduct
 import com.example.data.StoreSettings
 import com.example.data.UiState
+import com.example.data.formatInputNumber
 import com.example.data.formatNumber
 import com.example.data.formatWeight
+import com.example.data.matchesSearch
+import com.example.data.parseLongInput
+import com.example.data.parseNumberInput
+import com.example.ui.components.AppSearchField
 import com.example.ui.components.BulkPriceEditorSheet
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MetricPillCard
@@ -93,8 +98,7 @@ fun InventoryScreen(
     val filtered = remember(products, searchQuery) {
         if (searchQuery.isBlank()) products
         else products.filter {
-            it.name.contains(searchQuery.trim(), ignoreCase = true) ||
-                it.categoryEnum().labelAr.contains(searchQuery.trim(), ignoreCase = true)
+            matchesSearch(searchQuery, it.name, it.categoryEnum().labelAr, it.notes)
         }
     }
     val totalBirds = products.sumOf { it.stockBirds }
@@ -182,14 +186,11 @@ fun InventoryScreen(
         Spacer(modifier = Modifier.height(10.dp))
 
         if (products.isNotEmpty()) {
-            OutlinedTextField(
+            AppSearchField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("ابحث عن نوع الفراخ...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                placeholder = "ابحث عن نوع الفراخ أو الملاحظات...",
+                testTag = "inventory_search_input"
             )
             Spacer(modifier = Modifier.height(10.dp))
         }
@@ -400,7 +401,7 @@ private fun ShipmentSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var birds by remember { mutableStateOf("") }
     var kg by remember { mutableStateOf("") }
-    var cost by remember { mutableStateOf(formatNumber(product.costPerKg).replace(",", "")) }
+    var cost by remember { mutableStateOf(formatInputNumber(product.costPerKg)) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -441,12 +442,12 @@ private fun ShipmentSheet(
             Button(
                 onClick = {
                     onConfirm(
-                        birds.toLongOrNull() ?: 0L,
-                        kg.toDoubleOrNull() ?: 0.0,
-                        cost.toDoubleOrNull() ?: product.costPerKg
+                        parseLongInput(birds) ?: 0L,
+                        parseNumberInput(kg) ?: 0.0,
+                        parseNumberInput(cost) ?: product.costPerKg
                     )
                 },
-                enabled = (birds.toLongOrNull() ?: 0L) > 0 || (kg.toDoubleOrNull() ?: 0.0) > 0.0,
+                enabled = (parseLongInput(birds) ?: 0L) > 0 || (parseNumberInput(kg) ?: 0.0) > 0.0,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -507,10 +508,10 @@ private fun MortalitySheet(
             )
             Button(
                 onClick = {
-                    onConfirm(birds.toLongOrNull() ?: 0L, kg.toDoubleOrNull() ?: 0.0, notes)
+                    onConfirm(parseLongInput(birds) ?: 0L, parseNumberInput(kg) ?: 0.0, notes)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                enabled = (birds.toLongOrNull() ?: 0L) > 0 || (kg.toDoubleOrNull() ?: 0.0) > 0.0,
+                enabled = (parseLongInput(birds) ?: 0L) > 0 || (parseNumberInput(kg) ?: 0.0) > 0.0,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,6 +64,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import com.example.data.parseIntInput
+import com.example.data.parseNumberInput
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -79,6 +82,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -178,6 +182,7 @@ fun SettingsScreen(
     ) { uri -> uri?.let(onRestoreFromUri) }
 
     val currencyPresets = remember { listOf("ج.م", "ر.س", "د.إ", "د.ك", "ر.ق", "د.أ") }
+    val uriHandler = LocalUriHandler.current
 
     LazyColumn(
         modifier = modifier
@@ -186,6 +191,39 @@ fun SettingsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Designer Credit Banner (Very top of Settings, matching requested style)
+        item {
+            Surface(
+                onClick = {
+                    runCatching {
+                        uriHandler.openUri("https://www.facebook.com/abwtarq.alhndawy")
+                    }
+                },
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .testTag("settings_designer_credit_card")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Text(
+                        text = "تصميم ابو طارق الهنداوي",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
         // Header
         item {
             Row(
@@ -360,7 +398,7 @@ fun SettingsScreen(
                 }
                 Button(
                     onClick = {
-                        val parsedCrate = crateWeight.toDoubleOrNull() ?: store.defaultCrateWeightKg
+                        val parsedCrate = parseNumberInput(crateWeight) ?: store.defaultCrateWeightKg
                         onSaveStoreSettings(
                             store.copy(
                                 storeName = storeName.trim().ifEmpty { store.storeName },
@@ -600,9 +638,9 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
-                        val parsedCrate = crateWeight.toDoubleOrNull() ?: store.defaultCrateWeightKg
-                        val parsedLow = defaultLowStock.toIntOrNull() ?: prefs.defaultLowStockBirds
-                        val parsedGrace = overdueGraceDays.toIntOrNull() ?: prefs.overdueGraceDays
+                        val parsedCrate = parseNumberInput(crateWeight) ?: store.defaultCrateWeightKg
+                        val parsedLow = parseIntInput(defaultLowStock) ?: prefs.defaultLowStockBirds
+                        val parsedGrace = parseIntInput(overdueGraceDays) ?: prefs.overdueGraceDays
                         onSaveStoreSettings(
                             store.copy(defaultCrateWeightKg = parsedCrate.coerceIn(0.0, 50.0))
                         )

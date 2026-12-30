@@ -700,6 +700,9 @@ class LocalCashierStore(private val context: Context) {
         val safeTotalCollected = roundMoney(paidAmount.coerceIn(0.0, maxPayable))
         val safePaid = roundMoney(safeTotalCollected.coerceAtMost(totalAmount))
         val remaining = roundMoney((totalAmount - safePaid).coerceAtLeast(0.0))
+        if (invoiceKind == InvoiceKind.SALE && !hasCustomer && (paymentMethod == PaymentMethod.CREDIT || remaining > 0.009)) {
+            return Result.failure(IllegalArgumentException("لا يمكن استكمال فاتورة بيع أجل دون اختيار عميل حقيقي."))
+        }
         val oldDebtPaid = if (hasCustomer) roundMoney((safeTotalCollected - safePaid).coerceIn(0.0, payableOldBalance)) else 0.0
         val defaultPartyName = when {
             invoiceKind == InvoiceKind.PURCHASE -> "مورد نقدي"
@@ -880,6 +883,9 @@ class LocalCashierStore(private val context: Context) {
         val totalAmount = roundMoney((subtotal - safeDiscount).coerceAtLeast(0.0))
         val safePaid = roundMoney(paidAmount.coerceIn(0.0, totalAmount))
         val remaining = roundMoney((totalAmount - safePaid).coerceAtLeast(0.0))
+        if (!isPurchase && original.customerId.isBlank() && (paymentMethod == PaymentMethod.CREDIT || remaining > 0.009)) {
+            return Result.failure(IllegalArgumentException("لا يمكن تحويل فاتورة بدون عميل حقيقي إلى بيع أجل."))
+        }
         val estimatedCost = if (isPurchase) {
             totalAmount
         } else {
@@ -1021,6 +1027,43 @@ class LocalCashierStore(private val context: Context) {
                 if (c.id != payment.customerId) c
                 else c.copy(
                     debtBalance = roundMoney((c.debtBalance + delta).coerceIn(-100_000_000.0, 100_000_000.0)),
+                    updatedAt = now
+                )
+            }.sortedByDescending { it.debtBalance }
+        }
+        persist()
+        return Result.success(Unit)
+    }
+
+    suspend fun updateCustomerPayment(
+        original: CustomerPayment,
+        newAmount: Double,
+        newMethod: PaymentMethod,
+        newKind: PaymentKind,
+        newNotes: String
+    ): Result<Unit> {
+        val safeAmount = roundMoney(newAmount)
+        if (safeAmount <= 0.0) return Result.failure(IllegalArgumentException("أدخل مبلغاً أكبر من صفر."))
+        val safeMethod = if (newMethod == PaymentMethod.TRANSFER) PaymentMethod.TRANSFER else PaymentMethod.CASH
+        val now = nowTs()
+        val oldDelta = if (original.paymentKindEnum() == PaymentKind.SUPPLIER_PAYOUT) original.amount else -original.amount
+        val newDelta = if (newKind == PaymentKind.SUPPLIER_PAYOUT) safeAmount else -safeAmount
+        val netDelta = roundMoney(newDelta - oldDelta)
+
+        _payments.value = _payments.value.map { p ->
+            if (p.id != original.id) p
+            else p.copy(
+                amount = safeAmount,
+                paymentMethod = safeMethod.name,
+                paymentKind = newKind.name,
+                notes = newNotes.trim().take(250)
+            )
+        }
+        if (original.customerId.isNotBlank() && kotlin.math.abs(netDelta) > 0.0001) {
+            _customers.value = _customers.value.map { c ->
+                if (c.id != original.customerId) c
+                else c.copy(
+                    debtBalance = roundMoney((c.debtBalance + netDelta).coerceIn(-100_000_000.0, 100_000_000.0)),
                     updatedAt = now
                 )
             }.sortedByDescending { it.debtBalance }

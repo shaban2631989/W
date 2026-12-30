@@ -32,9 +32,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -80,9 +82,14 @@ import com.example.data.SaleType
 import com.example.data.StoreSettings
 import com.example.data.formatBalanceStatus
 import com.example.data.formatDateTime
+import com.example.data.formatInputNumber
 import com.example.data.formatMoney
 import com.example.data.formatNumber
 import com.example.data.formatWeight
+import com.example.data.localizeNumber
+import com.example.data.matchesSearch
+import com.example.data.parseLongInput
+import com.example.data.parseNumberInput
 import com.example.ui.theme.AmberWholesale
 import com.example.ui.theme.TelegramBlue
 import com.example.ui.theme.WhatsAppGreen
@@ -293,6 +300,184 @@ fun EmptyStateCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun AppSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    testTag: String? = null
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+        trailingIcon = if (value.isNotEmpty()) {
+            {
+                IconButton(onClick = { onValueChange("") }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "مسح البحث")
+                }
+            }
+        } else null,
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SearchableCustomerPickerSheet(
+    title: String,
+    customers: List<Customer>,
+    currency: String,
+    cashOptionLabel: String,
+    addNewOptionLabel: String,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    onSelect: (Customer?) -> Unit,
+    onAddNew: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(customers, query) {
+        if (query.isBlank()) customers
+        else customers.filter {
+            matchesSearch(query, it.name, it.phone, it.typeEnum().badgeAr, it.notes)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق")
+                }
+            }
+            AppSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "ابحث بالاسم أو رقم الهاتف أو التصنيف...",
+                testTag = "customer_picker_search"
+            )
+            OutlinedButton(
+                onClick = onAddNew,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(addNewOptionLabel, color = accentColor, fontWeight = FontWeight.Bold)
+            }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (query.isBlank()) {
+                    item(key = "__cash__") {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelect(null) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = cashOptionLabel,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (filtered.isEmpty()) {
+                    item(key = "__empty__") {
+                        Text(
+                            text = "لا توجد نتائج مطابقة للبحث",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp, horizontal = 4.dp)
+                        )
+                    }
+                } else {
+                    items(filtered, key = { it.id }) { cust ->
+                        val balColor = when {
+                            cust.debtBalance > 0.01 -> MaterialTheme.colorScheme.error
+                            cust.debtBalance < -0.01 -> Color(0xFF0D9488)
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelect(cust) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${cust.name} (${cust.typeEnum().badgeAr})",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (cust.phone.isNotBlank()) {
+                                        Text(
+                                            text = localizeNumber(cust.phone),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = formatBalanceStatus(cust.debtBalance, currency),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = balColor
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun BulkPriceEditorSheet(
     products: List<PoultryProduct>,
     currency: String,
@@ -300,19 +485,24 @@ fun BulkPriceEditorSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredProducts = remember(products, searchQuery) {
+        if (searchQuery.isBlank()) products
+        else products.filter { matchesSearch(searchQuery, it.name, it.categoryEnum().labelAr, it.notes) }
+    }
     val retailMap = remember(products) {
         mutableStateMapOf<String, String>().apply {
-            products.forEach { put(it.id, formatNumber(it.retailPricePerKg).replace(",", "")) }
+            products.forEach { put(it.id, formatInputNumber(it.retailPricePerKg)) }
         }
     }
     val wholesaleMap = remember(products) {
         mutableStateMapOf<String, String>().apply {
-            products.forEach { put(it.id, formatNumber(it.wholesalePricePerKg).replace(",", "")) }
+            products.forEach { put(it.id, formatInputNumber(it.wholesalePricePerKg)) }
         }
     }
     val costMap = remember(products) {
         mutableStateMapOf<String, String>().apply {
-            products.forEach { put(it.id, formatNumber(it.costPerKg).replace(",", "")) }
+            products.forEach { put(it.id, formatInputNumber(it.costPerKg)) }
         }
     }
 
@@ -352,14 +542,21 @@ fun BulkPriceEditorSheet(
                     Icon(Icons.Rounded.Close, contentDescription = "إغلاق")
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            AppSearchField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = "ابحث عن صنف لتعديل سعره...",
+                testTag = "bulk_price_search_input"
+            )
+            Spacer(modifier = Modifier.height(10.dp))
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 380.dp),
+                    .heightIn(max = 360.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(products, key = { it.id }) { prod ->
+                items(filteredProducts, key = { it.id }) { prod ->
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -407,9 +604,9 @@ fun BulkPriceEditorSheet(
                 onClick = {
                     val updated = products.map { p ->
                         p.copy(
-                            retailPricePerKg = retailMap[p.id]?.toDoubleOrNull() ?: p.retailPricePerKg,
-                            wholesalePricePerKg = wholesaleMap[p.id]?.toDoubleOrNull() ?: p.wholesalePricePerKg,
-                            costPerKg = costMap[p.id]?.toDoubleOrNull() ?: p.costPerKg
+                            retailPricePerKg = retailMap[p.id]?.let(::parseNumberInput) ?: p.retailPricePerKg,
+                            wholesalePricePerKg = wholesaleMap[p.id]?.let(::parseNumberInput) ?: p.wholesalePricePerKg,
+                            costPerKg = costMap[p.id]?.let(::parseNumberInput) ?: p.costPerKg
                         )
                     }
                     onSave(updated)
@@ -600,12 +797,12 @@ fun ProductEditorSheet(
                         (existing ?: PoultryProduct()).copy(
                             name = name.trim(),
                             category = category.name,
-                            retailPricePerKg = retailPrice.toDoubleOrNull() ?: 0.0,
-                            wholesalePricePerKg = wholesalePrice.toDoubleOrNull() ?: 0.0,
-                            costPerKg = costPrice.toDoubleOrNull() ?: 0.0,
-                            stockBirds = stockBirds.toLongOrNull() ?: 0L,
-                            stockKg = stockKg.toDoubleOrNull() ?: 0.0,
-                            lowStockBirds = lowStock.toLongOrNull() ?: 10L,
+                            retailPricePerKg = parseNumberInput(retailPrice) ?: 0.0,
+                            wholesalePricePerKg = parseNumberInput(wholesalePrice) ?: 0.0,
+                            costPerKg = parseNumberInput(costPrice) ?: 0.0,
+                            stockBirds = parseLongInput(stockBirds) ?: 0L,
+                            stockKg = parseNumberInput(stockKg) ?: 0.0,
+                            lowStockBirds = parseLongInput(lowStock) ?: 10L,
                             notes = notes.trim()
                         )
                     )
@@ -633,6 +830,7 @@ fun InvoiceReceiptSheet(
     onPrintPdf: () -> Unit,
     onShareWhatsapp: () -> Unit,
     onSendTelegram: () -> Unit,
+    onEdit: (() -> Unit)? = null,
     onVoid: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
@@ -728,8 +926,8 @@ fun InvoiceReceiptSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(item.productName, style = MaterialTheme.typography.titleSmall)
                                 val sub = buildString {
-                                    if (item.birdCount > 0) append("${item.birdCount} فرخة • ")
-                                    if (item.crateCount > 0) append("${item.crateCount} قفص (قائم ${formatNumber(item.grossWeightKg)} - فارغ ${formatNumber(item.tareWeightKg)}) • ")
+                                    if (item.birdCount > 0) append("${localizeNumber(item.birdCount)} فرخة • ")
+                                    if (item.crateCount > 0) append("${localizeNumber(item.crateCount)} قفص (قائم ${formatNumber(item.grossWeightKg)} - فارغ ${formatNumber(item.tareWeightKg)}) • ")
                                     append("صافي ${formatWeight(item.netWeightKg)}")
                                 }
                                 Text(
@@ -820,6 +1018,22 @@ fun InvoiceReceiptSheet(
             }
 
             Spacer(modifier = Modifier.height(14.dp))
+
+            if (invoice.statusEnum() == InvoiceStatus.COMPLETED && onEdit != null) {
+                Button(
+                    onClick = onEdit,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("receipt_edit_invoice_button")
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("تعديل الفاتورة", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
 
             Button(
                 onClick = onPrintPdf,
@@ -1119,7 +1333,7 @@ fun CustomerEditorSheet(
 
             Button(
                 onClick = {
-                    val rawOpening = (openingDebt.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                    val rawOpening = (parseNumberInput(openingDebt) ?: 0.0).coerceAtLeast(0.0)
                     val initialBalance = if (type == CustomerType.SUPPLIER) -rawOpening else rawOpening
                     onSave(
                         (existing ?: Customer()).copy(

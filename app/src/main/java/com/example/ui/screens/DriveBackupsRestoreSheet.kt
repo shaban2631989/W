@@ -66,6 +66,8 @@ import com.example.data.DriveAuthOutcome
 import com.example.data.GoogleDriveApiHelper
 import com.example.data.formatTimeShort
 import com.example.data.localizeNumber
+import com.example.data.matchesSearch
+import com.example.ui.components.AppSearchField
 import com.example.ui.theme.DriveAmber
 import kotlinx.coroutines.launch
 
@@ -372,17 +374,30 @@ fun DriveBackupsRestoreSheet(
                 }
 
                 else -> {
+                    var backupSearchQuery by remember { mutableStateOf("") }
+                    val filteredBackups = remember(backups, backupSearchQuery) {
+                        if (backupSearchQuery.isBlank()) backups
+                        else backups.filter {
+                            matchesSearch(backupSearchQuery, it.name, formatTimeShort(it.lastModifiedMillis))
+                        }
+                    }
                     Text(
-                        text = "أحدث النسخ المتاحة (${localizeNumber(backups.size)} من أصل ${localizeNumber(20)})",
+                        text = "أحدث النسخ المتاحة (${localizeNumber(filteredBackups.size)} من أصل ${localizeNumber(20)})",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                    AppSearchField(
+                        value = backupSearchQuery,
+                        onValueChange = { backupSearchQuery = it },
+                        placeholder = "ابحث في نسخ قوقل درايف بالاسم أو التاريخ...",
+                        testTag = "drive_backups_search_input"
                     )
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 380.dp),
+                            .heightIn(max = 350.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(backups, key = { it.documentId }) { entry ->
+                        items(filteredBackups, key = { it.documentId }) { entry ->
                             val kb = (entry.sizeBytes / 1024L).coerceAtLeast(1L)
                             Surface(
                                 shape = RoundedCornerShape(14.dp),

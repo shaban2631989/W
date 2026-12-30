@@ -82,10 +82,14 @@ import com.example.data.computeOverdueReminders
 import com.example.data.formatBalanceStatus
 import com.example.data.formatDateTime
 import com.example.data.formatDueDateDisplay
+import com.example.data.formatInputNumber
 import com.example.data.formatMoney
 import com.example.data.formatNumber
 import com.example.data.formatWeight
 import com.example.data.localizeNumber
+import com.example.data.matchesSearch
+import com.example.data.parseNumberInput
+import com.example.ui.components.AppSearchField
 import com.example.ui.components.CustomerEditorSheet
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MetricPillCard
@@ -123,9 +127,11 @@ fun CustomersScreen(
     onSendStatementTelegram: (Customer) -> Unit,
     onOpenInvoice: (Invoice) -> Unit = {},
     onEditInvoice: (Invoice) -> Unit = {},
+    onOpenPayment: ((CustomerPayment) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var filter by remember { mutableStateOf(CustomerFilter.ALL) }
+    var searchQuery by remember { mutableStateOf("") }
     var showAddSheet by remember { mutableStateOf(false) }
     var addInitialType by remember { mutableStateOf(CustomerType.WHOLESALE) }
     var editingCustomer by remember { mutableStateOf<Customer?>(null) }
@@ -138,8 +144,8 @@ fun CustomersScreen(
             .associateBy { it.customer.id }
     }
     val overdueCount = remember(overdueMap) { overdueMap.values.count { it.status == OverdueStatus.OVERDUE } }
-    val filtered = remember(customers, filter, overdueMap) {
-        when (filter) {
+    val filtered = remember(customers, filter, overdueMap, searchQuery) {
+        val byTab = when (filter) {
             CustomerFilter.ALL -> customers
             CustomerFilter.SUPPLIER -> customers.filter { it.typeEnum() == CustomerType.SUPPLIER }
             CustomerFilter.WHOLESALE -> customers.filter { it.typeEnum() == CustomerType.WHOLESALE }
@@ -147,6 +153,10 @@ fun CustomersScreen(
             CustomerFilter.OVERDUE -> customers.filter { overdueMap[it.id]?.status == OverdueStatus.OVERDUE }
             CustomerFilter.DEBT -> customers.filter { it.debtBalance > 0.01 }
             CustomerFilter.SUPPLIER_DEBT -> customers.filter { it.debtBalance < -0.01 }
+        }
+        if (searchQuery.isBlank()) byTab
+        else byTab.filter {
+            matchesSearch(searchQuery, it.name, it.phone, it.typeEnum().badgeAr, it.notes)
         }
     }
     val (totalToCollect, totalToPaySuppliers, suppliersCount) = remember(customers) {
@@ -225,6 +235,15 @@ fun CustomersScreen(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
+
+        AppSearchField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = "ابحث بالاسم أو رقم الهاتف أو الملاحظات...",
+            testTag = "customers_search_input"
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         Row(
             modifier = Modifier
@@ -528,6 +547,12 @@ fun CustomersScreen(
                 viewingCustomer = null
                 onEditInvoice(inv)
             },
+            onOpenPayment = onOpenPayment?.let { openPay ->
+                { p ->
+                    viewingCustomer = null
+                    openPay(p)
+                }
+            },
             onCollectPayment = {
                 viewingCustomer = null
                 payingCustomer = latestCust
@@ -549,6 +574,7 @@ fun CustomerAccountDetailSheet(
     onSendTelegramPdf: () -> Unit,
     onOpenInvoice: ((Invoice) -> Unit)? = null,
     onEditInvoice: ((Invoice) -> Unit)? = null,
+    onOpenPayment: ((CustomerPayment) -> Unit)? = null,
     onCollectPayment: (() -> Unit)? = null,
     backToInvoiceLabel: String? = null,
     onDismiss: () -> Unit
@@ -741,7 +767,13 @@ fun CustomerAccountDetailSheet(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .then(
+                                if (onOpenInvoice != null) Modifier.clickable { onOpenInvoice(inv) }
+                                else Modifier
+                            )
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -838,7 +870,14 @@ fun CustomerAccountDetailSheet(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .then(
+                                if (onOpenPayment != null) Modifier.clickable { onOpenPayment(p) }
+                                else Modifier
+                            )
+                            .testTag("customer_payment_row_${p.id}")
                     ) {
                         Row(
                             modifier = Modifier.padding(10.dp),
@@ -857,6 +896,13 @@ fun CustomerAccountDetailSheet(
                                 )
                                 if (p.notes.isNotBlank()) {
                                     Text(p.notes, style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (onOpenPayment != null) {
+                                    Text(
+                                        text = "اضغط للتفاصيل والتعديل ◀",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                 }
                             }
                             Text(
@@ -905,7 +951,7 @@ private fun CollectPaymentSheet(
     var amountStr by remember(customer.id) {
         mutableStateOf(
             kotlin.math.abs(customer.debtBalance).takeIf { it > 0.0 }?.let {
-                formatNumber(it).replace(",", "")
+                formatInputNumber(it)
             }.orEmpty()
         )
     }
@@ -998,8 +1044,8 @@ private fun CollectPaymentSheet(
                 modifier = Modifier.fillMaxWidth()
             )
             Button(
-                onClick = { onConfirm(amountStr.toDoubleOrNull() ?: 0.0, method, paymentKind, notes) },
-                enabled = (amountStr.toDoubleOrNull() ?: 0.0) > 0.0,
+                onClick = { onConfirm(parseNumberInput(amountStr) ?: 0.0, method, paymentKind, notes) },
+                enabled = (parseNumberInput(amountStr) ?: 0.0) > 0.0,
                 colors = if (paymentKind == PaymentKind.SUPPLIER_PAYOUT) ButtonDefaults.buttonColors(containerColor = SupplierTeal) else ButtonDefaults.buttonColors(),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier

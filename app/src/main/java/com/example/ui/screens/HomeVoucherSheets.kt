@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Assessment
@@ -30,6 +31,8 @@ import androidx.compose.material.icons.rounded.CallMade
 import androidx.compose.material.icons.rounded.CallReceived
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Inventory2
@@ -71,13 +74,21 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.Customer
+import com.example.data.CustomerPayment
 import com.example.data.CustomerType
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
+import com.example.data.PaymentKind
 import com.example.data.PaymentMethod
 import com.example.data.formatBalanceStatus
+import com.example.data.formatDateTime
+import com.example.data.formatInputNumber
 import com.example.data.formatMoney
 import com.example.data.formatNumber
+import com.example.data.localizeNumber
+import com.example.data.matchesSearch
+import com.example.data.parseNumberInput
+import com.example.ui.components.AppSearchField
 import com.example.ui.theme.AmberWholesale
 import com.example.ui.theme.DriveAmber
 import com.example.ui.theme.TelegramBlue
@@ -239,16 +250,15 @@ fun HomeVoucherSheet(
     }
     var payAmount by remember(editingExpense) {
         mutableStateOf(
-            editingExpense?.let { formatNumber(it.amount).replace(",", "") }.orEmpty()
+            editingExpense?.let { formatInputNumber(it.amount) }.orEmpty()
         )
     }
     var payNotes by remember(editingExpense) { mutableStateOf(editingExpense?.notes.orEmpty()) }
 
     val selectedCustomer = customers.firstOrNull { it.id == selectedCustomerId }
     val filteredCustomers = remember(customers, customerQuery) {
-        val q = customerQuery.trim()
-        if (q.isEmpty()) customers
-        else customers.filter { it.name.contains(q, ignoreCase = true) || it.phone.contains(q) }
+        if (customerQuery.isBlank()) customers
+        else customers.filter { matchesSearch(customerQuery, it.name, it.phone, it.typeEnum().badgeAr) }
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -353,14 +363,11 @@ fun HomeVoucherSheet(
                         }
                     }
                 } else {
-                    OutlinedTextField(
+                    AppSearchField(
                         value = customerQuery,
                         onValueChange = { customerQuery = it },
-                        label = { Text("ابحث عن العميل / التاجر") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("voucher_receipt_search")
+                        placeholder = "ابحث عن العميل / التاجر / المورد...",
+                        testTag = "voucher_receipt_search"
                     )
                     LazyColumn(
                         modifier = Modifier
@@ -455,7 +462,7 @@ fun HomeVoucherSheet(
                             .testTag("voucher_receipt_notes")
                     )
 
-                    val parsedAmount = receiptAmount.toDoubleOrNull() ?: 0.0
+                    val parsedAmount = parseNumberInput(receiptAmount) ?: 0.0
                     Button(
                         onClick = {
                             if (selectedCustomer != null && parsedAmount > 0.0) {
@@ -544,7 +551,7 @@ fun HomeVoucherSheet(
                         .testTag("voucher_payment_notes")
                 )
 
-                val parsedPay = payAmount.toDoubleOrNull() ?: 0.0
+                val parsedPay = parseNumberInput(payAmount) ?: 0.0
                 Button(
                     onClick = {
                         if (payTitle.isNotBlank() && parsedPay > 0.0) {
@@ -752,6 +759,11 @@ fun OverdueRemindersSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredReminders = remember(reminders, searchQuery) {
+        if (searchQuery.isBlank()) reminders
+        else reminders.filter { matchesSearch(searchQuery, it.customer.name, it.customer.phone, it.customer.notes) }
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier
@@ -777,14 +789,23 @@ fun OverdueRemindersSheet(
                 }
             }
 
-            if (reminders.isEmpty()) {
+            if (reminders.isNotEmpty()) {
+                AppSearchField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = "ابحث عن عميل متأخر بالاسم أو الهاتف...",
+                    testTag = "overdue_reminders_search_input"
+                )
+            }
+
+            if (filteredReminders.isEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "ممتاز! لا توجد أي مبالغ متأخرة أو مستحقة قريباً حالياً.",
+                        text = if (reminders.isEmpty()) "ممتاز! لا توجد أي مبالغ متأخرة أو مستحقة قريباً حالياً." else "لا توجد نتائج مطابقة للبحث.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(16.dp)
@@ -794,10 +815,10 @@ fun OverdueRemindersSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 430.dp),
+                        .heightIn(max = 400.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(reminders, key = { it.customer.id }) { info ->
+                    items(filteredReminders, key = { it.customer.id }) { info ->
                         val isOverdue = info.status == com.example.data.OverdueStatus.OVERDUE
                         val isSoon = info.status == com.example.data.OverdueStatus.DUE_SOON
                         val badgeColor = when {
@@ -1060,3 +1081,299 @@ fun PaymentVoucherDetailSheet(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReceiptVoucherDetailSheet(
+    payment: CustomerPayment,
+    currency: String,
+    matchedCustomer: Customer?,
+    onOpenCustomerAccount: ((Customer) -> Unit)? = null,
+    onEdit: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isPayout = payment.paymentKindEnum() == PaymentKind.SUPPLIER_PAYOUT
+    val accentColor = if (isPayout) Color(0xFF0D9488) else WhatsAppGreen
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(accentColor.copy(alpha = 0.13f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPayout) Icons.Rounded.CallMade else Icons.Rounded.CallReceived,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = if (isPayout) "تفاصيل سند الصرف للمورد" else "تفاصيل سند القبض",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "${payment.paymentKindEnum().labelAr} • ${formatDateTime(payment.createdAt)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق")
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("العميل / المورد", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(payment.customerName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("نوع السند", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(payment.paymentKindEnum().labelAr, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = accentColor)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("طريقة الدفع", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(payment.paymentEnum().labelAr, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("المبلغ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = formatMoney(payment.amount, currency),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = accentColor
+                        )
+                    }
+                    if (matchedCustomer != null && matchedCustomer.id.isNotBlank()) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("الرصيد الحالي", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = formatBalanceStatus(matchedCustomer.debtBalance, currency),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                    }
+                    if (payment.sellerName.isNotBlank()) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("المسجل / البائع", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(payment.sellerName, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    if (payment.notes.isNotBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("ملاحظات", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(payment.notes, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+
+            if (matchedCustomer != null && onOpenCustomerAccount != null) {
+                OutlinedButton(
+                    onClick = { onOpenCustomerAccount(matchedCustomer) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("receipt_voucher_open_customer")
+                ) {
+                    Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("عرض تفاصيل حساب ${matchedCustomer.name} بالكامل")
+                }
+            }
+
+            if (onEdit != null || onDelete != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onEdit != null) {
+                        Button(
+                            onClick = onEdit,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 50.dp)
+                                .testTag("receipt_voucher_edit_button")
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("تعديل السند")
+                        }
+                    }
+                    if (onDelete != null) {
+                        OutlinedButton(
+                            onClick = onDelete,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 50.dp)
+                                .testTag("receipt_voucher_delete_button")
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("حذف السند")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditReceiptVoucherSheet(
+    payment: CustomerPayment,
+    currency: String,
+    isBusy: Boolean = false,
+    onSave: (Double, PaymentMethod, PaymentKind, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var amountStr by remember(payment.id) { mutableStateOf(formatInputNumber(payment.amount)) }
+    var method by remember(payment.id) { mutableStateOf(payment.paymentEnum()) }
+    var kind by remember(payment.id) { mutableStateOf(payment.paymentKindEnum()) }
+    var notes by remember(payment.id) { mutableStateOf(payment.notes) }
+
+    val parsedAmount = parseNumberInput(amountStr) ?: 0.0
+    val canSave = parsedAmount > 0.0 && !isBusy
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "تعديل السند",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "${payment.customerName} • ${formatDateTime(payment.createdAt)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق")
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("نوع السند", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(PaymentKind.COLLECTION, PaymentKind.SUPPLIER_PAYOUT).forEach { k ->
+                        FilterChip(
+                            selected = kind == k,
+                            onClick = { kind = k },
+                            label = { Text(k.labelAr) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("edit_receipt_kind_${k.name}")
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("طريقة الدفع", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(PaymentMethod.CASH, PaymentMethod.TRANSFER).forEach { m ->
+                        FilterChip(
+                            selected = method == m,
+                            onClick = { method = m },
+                            label = { Text(m.labelAr) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("edit_receipt_method_${m.name}")
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = amountStr,
+                onValueChange = { amountStr = it },
+                label = { Text("المبلغ ($currency)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("edit_receipt_amount_input")
+            )
+
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("ملاحظات (اختياري)") },
+                maxLines = 3,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("edit_receipt_notes_input")
+            )
+
+            Text(
+                text = "ملاحظة: سيتم تعديل رصيد \"${payment.customerName}\" تلقائياً وفقاً للمبلغ والنوع الجديد.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Button(
+                onClick = { onSave(parsedAmount, method, kind, notes) },
+                enabled = canSave,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("edit_receipt_save_button")
+            ) {
+                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (isBusy) "جارٍ الحفظ..." else "حفظ التعديلات")
+            }
+        }
+    }
+}
+

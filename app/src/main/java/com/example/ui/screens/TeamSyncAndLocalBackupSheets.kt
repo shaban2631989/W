@@ -63,6 +63,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import com.example.data.matchesSearch
+import com.example.ui.components.AppSearchField
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -889,13 +891,26 @@ fun LocalBackupsManagerSheet(
                     )
                 }
             } else {
+                var localBackupQuery by remember { mutableStateOf("") }
+                val filteredBackups = remember(backups, localBackupQuery) {
+                    if (localBackupQuery.isBlank()) backups
+                    else backups.filter {
+                        matchesSearch(localBackupQuery, it.timestampKey, formatTimeShort(it.createdAtMillis))
+                    }
+                }
+                AppSearchField(
+                    value = localBackupQuery,
+                    onValueChange = { localBackupQuery = it },
+                    placeholder = "ابحث في النسخ المحلية بالتاريخ أو الاسم...",
+                    testTag = "local_backups_search_input"
+                )
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 360.dp),
+                        .heightIn(max = 330.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(backups, key = { it.timestampKey }) { entry ->
+                    items(filteredBackups, key = { it.timestampKey }) { entry ->
                         val kb = (entry.totalSizeBytes / 1024L).coerceAtLeast(1L)
                         Surface(
                             shape = RoundedCornerShape(14.dp),

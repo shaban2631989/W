@@ -65,8 +65,10 @@ import com.example.data.formatDateTime
 import com.example.data.formatMoney
 import com.example.data.formatWeight
 import com.example.data.localizeNumber
+import com.example.data.matchesSearch
 import com.example.data.roundMoney
 import com.example.data.roundWeight
+import com.example.ui.components.AppSearchField
 import com.example.ui.components.StatusChip
 import java.util.Locale
 
@@ -97,7 +99,6 @@ fun HomeInvoicesSheet(
         invoices.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
     }
     val filtered = remember(sorted, query, filter) {
-        val q = query.trim().lowercase(Locale.ROOT)
         sorted.filter { inv ->
             val matchesFilter = when (filter) {
                 HomeInvoicesFilter.ALL -> true
@@ -105,10 +106,15 @@ fun HomeInvoicesSheet(
                 HomeInvoicesFilter.PURCHASE -> inv.statusEnum() == InvoiceStatus.COMPLETED && inv.invoiceKindEnum() == InvoiceKind.PURCHASE
                 HomeInvoicesFilter.VOIDED -> inv.statusEnum() == InvoiceStatus.VOIDED
             }
-            val matchesQuery = q.isEmpty() ||
-                inv.invoiceNumber.lowercase(Locale.ROOT).contains(q) ||
-                inv.customerName.lowercase(Locale.ROOT).contains(q) ||
-                inv.notes.lowercase(Locale.ROOT).contains(q)
+            val matchesQuery = matchesSearch(
+                query,
+                inv.invoiceNumber,
+                inv.customerName,
+                inv.sellerName,
+                inv.paymentEnum().labelAr,
+                inv.notes,
+                inv.totalAmount.toString()
+            )
             matchesFilter && matchesQuery
         }
     }
@@ -159,16 +165,11 @@ fun HomeInvoicesSheet(
                 }
             }
 
-            OutlinedTextField(
+            AppSearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("ابحث برقم الفاتورة أو اسم العميل...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("home_invoices_search_input")
+                placeholder = "ابحث برقم الفاتورة، العميل، المبلغ أو الملاحظات...",
+                testTag = "home_invoices_search_input"
             )
 
             Row(
@@ -445,6 +446,8 @@ fun EditInvoiceSheet(
     val parsedPaid = (parseArabicDigits(paidText).toDoubleOrNull() ?: 0.0).coerceIn(0.0, newTotal)
     val newRemaining = roundMoney((newTotal - parsedPaid).coerceAtLeast(0.0))
     val isPurchase = invoice.invoiceKindEnum() == InvoiceKind.PURCHASE
+    val isCreditSaleWithoutCustomer = !isPurchase && invoice.customerId.isBlank() &&
+        (paymentMethod == PaymentMethod.CREDIT || newRemaining > 0.009)
     val remainingDelta = roundMoney(newRemaining - invoice.remainingAmount)
     val debtDelta = if (isPurchase) -remainingDelta else remainingDelta
 
@@ -684,6 +687,22 @@ fun EditInvoiceSheet(
                 }
             }
 
+            if (isCreditSaleWithoutCustomer) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "لا يمكن تحويل فاتورة عميل نقدي إلى بيع أجل أو إبقاء مبلغ غير مدفوع دون عميل حقيقي مسجل.",
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
             validationError?.let { msg ->
                 Text(
                     text = msg,
@@ -699,9 +718,13 @@ fun EditInvoiceSheet(
                         validationError = "يرجى إدخال وزن صافي أكبر من صفر وسعر صحيح لكل صنف."
                         return@Button
                     }
+                    if (isCreditSaleWithoutCustomer) {
+                        validationError = "لا يمكن تحويل فاتورة بدون عميل حقيقي إلى بيع أجل."
+                        return@Button
+                    }
                     onSave(itemsToSave, paymentMethod, parsedDiscount, parsedPaid, notes)
                 },
-                enabled = !isBusy,
+                enabled = !isBusy && !isCreditSaleWithoutCustomer,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()

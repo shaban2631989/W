@@ -402,6 +402,16 @@ class CashierViewModel(
             emitMsg("السلة فارغة — أضف صنفاً أولاً.", true)
             return
         }
+        val subtotal = com.example.data.roundMoney(items.sumOf { it.lineTotal })
+        val safeDiscount = com.example.data.roundMoney(discount.coerceIn(0.0, subtotal))
+        val totalAmount = com.example.data.roundMoney((subtotal - safeDiscount).coerceAtLeast(0.0))
+        val safePaidOnInvoice = com.example.data.roundMoney(paidAmount.coerceIn(0.0, totalAmount))
+        val remaining = com.example.data.roundMoney((totalAmount - safePaidOnInvoice).coerceAtLeast(0.0))
+        val hasRealCustomer = customer != null && customer.id.isNotBlank()
+        if (invoiceKind == InvoiceKind.SALE && !hasRealCustomer && (paymentMethod == PaymentMethod.CREDIT || remaining > 0.009)) {
+            emitMsg("لا يمكن استكمال فاتورة بيع أجل دون اختيار عميل حقيقي.", true)
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val prefs = backupSettingsStore.getCurrent()
@@ -692,6 +702,16 @@ class CashierViewModel(
         notes: String,
         onDone: (Invoice) -> Unit = {}
     ) {
+        val isPurchase = original.invoiceKindEnum() == InvoiceKind.PURCHASE
+        val subtotal = com.example.data.roundMoney(updatedItems.sumOf { it.netWeightKg * it.pricePerKg })
+        val safeDiscount = com.example.data.roundMoney(discount.coerceIn(0.0, subtotal))
+        val totalAmount = com.example.data.roundMoney((subtotal - safeDiscount).coerceAtLeast(0.0))
+        val safePaid = com.example.data.roundMoney(paidAmount.coerceIn(0.0, totalAmount))
+        val remaining = com.example.data.roundMoney((totalAmount - safePaid).coerceAtLeast(0.0))
+        if (!isPurchase && original.customerId.isBlank() && (paymentMethod == PaymentMethod.CREDIT || remaining > 0.009)) {
+            emitMsg("لا يمكن تحويل فاتورة بدون عميل حقيقي إلى بيع أجل.", true)
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository?.updateInvoice(
@@ -791,6 +811,39 @@ class CashierViewModel(
             _isBusy.value = false
             res.onSuccess {
                 emitMsg("تم حذف السند وإرجاع المبلغ إلى رصيد ${payment.customerName}.")
+            }.onFailure { emitMsg(friendlyError(it), true) }
+        }
+    }
+
+    fun updateCustomerPayment(
+        original: CustomerPayment,
+        newAmount: Double,
+        newMethod: PaymentMethod,
+        newKind: PaymentKind,
+        newNotes: String,
+        onDone: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository?.updateCustomerPayment(
+                original = original,
+                newAmount = newAmount,
+                newMethod = newMethod,
+                newKind = newKind,
+                newNotes = newNotes,
+                workspaceOwnerUid = effectiveWorkspaceUid
+            ) ?: checkNotNull(localStore).updateCustomerPayment(
+                original = original,
+                newAmount = newAmount,
+                newMethod = newMethod,
+                newKind = newKind,
+                newNotes = newNotes
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                onDone()
+                emitMsg("تم تعديل سند القبض وتحديث الرصيد بنجاح.")
+                triggerAutoBackup("تعديل سند قبض: ${original.customerName} ($newAmount)")
             }.onFailure { emitMsg(friendlyError(it), true) }
         }
     }

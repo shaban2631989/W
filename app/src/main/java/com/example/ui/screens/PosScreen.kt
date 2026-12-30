@@ -101,16 +101,23 @@ import com.example.data.UiState
 import com.example.data.addDaysFromTodayStartMs
 import com.example.data.appendDueDateNote
 import com.example.data.formatDueDateArabic
+import com.example.data.formatInputNumber
 import com.example.data.formatMoney
 import com.example.data.formatNumber
 import com.example.data.formatWeight
+import com.example.data.localizeNumber
+import com.example.data.matchesSearch
+import com.example.data.parseLongInput
+import com.example.data.parseNumberInput
 import com.example.data.roundMoney
 import com.example.data.roundWeight
+import com.example.ui.components.AppSearchField
 import com.example.ui.components.BulkPriceEditorSheet
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MetricPillCard
 import com.example.ui.components.ProductEditorSheet
 import com.example.ui.components.SaleTypeToggle
+import com.example.ui.components.SearchableCustomerPickerSheet
 import com.example.ui.components.StatusChip
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberWholesale
@@ -162,6 +169,9 @@ fun PosScreen(
     onPrintCustomerPdf: (Customer) -> Unit = {},
     onShareCustomerWhatsapp: (Customer) -> Unit = {},
     onSendCustomerTelegram: (Customer) -> Unit = {},
+    onOpenInvoice: (Invoice) -> Unit = {},
+    onEditInvoice: (Invoice) -> Unit = {},
+    onOpenPayment: (CustomerPayment) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedProductForScale by remember { mutableStateOf<PoultryProduct?>(null) }
@@ -174,6 +184,7 @@ fun PosScreen(
     var selectedCustomerId by remember { mutableStateOf<String?>(null) }
     var posCustomerExpanded by remember { mutableStateOf(false) }
     var posInspectingCustomer by remember { mutableStateOf<Customer?>(null) }
+    var productSearchQuery by remember { mutableStateOf("") }
 
     val activeCustomer = remember(selectedCustomerId, customers) {
         customers.firstOrNull { it.id == selectedCustomerId }
@@ -186,6 +197,10 @@ fun PosScreen(
         }
     }
     val products = (productsState as? UiState.Success)?.data ?: emptyList()
+    val filteredProducts = remember(products, productSearchQuery) {
+        if (productSearchQuery.isBlank()) products
+        else products.filter { matchesSearch(productSearchQuery, it.name, it.categoryEnum().labelAr, it.notes) }
+    }
 
     // Today's summary stats (separated by active invoiceKind so Sales KPI never includes Purchases)
     val todayStats = remember(invoices, invoiceKind) {
@@ -540,43 +555,24 @@ fun PosScreen(
                     }
                 }
 
-                DropdownMenu(
-                    expanded = posCustomerExpanded,
-                    onDismissRequest = { posCustomerExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = if (isPurchaseMode) SupplierTeal else MaterialTheme.colorScheme.primary) },
-                        text = {
-                            Text(
-                                text = if (isPurchaseMode) "➕ إضافة مورد / عميل جديد (أو من جهات الاتصال)" else "➕ إضافة عميل / مورد جديد (أو من جهات الاتصال)",
-                                fontWeight = FontWeight.Bold,
-                                color = if (isPurchaseMode) SupplierTeal else MaterialTheme.colorScheme.primary
-                            )
+                if (posCustomerExpanded) {
+                    SearchableCustomerPickerSheet(
+                        title = if (isPurchaseMode) "اختيار المورد / المزرعة" else "اختيار العميل / التاجر",
+                        customers = orderedCustomers,
+                        currency = store.currency,
+                        cashOptionLabel = if (isPurchaseMode) "مورد نقدي (بدون حساب)" else "عميل / تاجر نقدي (بدون حساب)",
+                        addNewOptionLabel = if (isPurchaseMode) "إضافة مورد / عميل جديد (أو من جهات الاتصال)" else "إضافة عميل / مورد جديد (أو من جهات الاتصال)",
+                        accentColor = if (isPurchaseMode) SupplierTeal else MaterialTheme.colorScheme.primary,
+                        onSelect = { cust ->
+                            selectedCustomerId = cust?.id
+                            posCustomerExpanded = false
                         },
-                        onClick = {
+                        onAddNew = {
                             posCustomerExpanded = false
                             showAddCustomerSheet = true
-                        }
+                        },
+                        onDismiss = { posCustomerExpanded = false }
                     )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text(if (isPurchaseMode) "مورد نقدي (بدون حساب)" else "عميل / تاجر نقدي (بدون حساب)") },
-                        onClick = {
-                            selectedCustomerId = null
-                            posCustomerExpanded = false
-                        }
-                    )
-                    orderedCustomers.forEach { cust ->
-                        DropdownMenuItem(
-                            text = {
-                                Text("${cust.name} (${cust.typeEnum().badgeAr}) • ${formatBalanceStatus(cust.debtBalance, store.currency)}")
-                            },
-                            onClick = {
-                                selectedCustomerId = cust.id
-                                posCustomerExpanded = false
-                            }
-                        )
-                    }
                 }
             }
 
@@ -634,27 +630,44 @@ fun PosScreen(
                             onSecondaryAction = { showAddProductSheet = true }
                         )
                     } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 152.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(
-                                bottom = if (cartItems.isNotEmpty()) 104.dp else 20.dp
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                        ) {
-                            items(products, key = { it.id }) { product ->
-                                PoultryProductCard(
-                                    product = product,
-                                    saleType = saleType,
-                                    invoiceKind = invoiceKind,
-                                    currency = store.currency,
-                                    showCost = backupPrefs.showCostInPos,
-                                    onTap = { selectedProductForScale = product },
-                                    onEdit = { editingProduct = product }
-                                )
+                        AppSearchField(
+                            value = productSearchQuery,
+                            onValueChange = { productSearchQuery = it },
+                            placeholder = "ابحث عن صنف بالاسم أو النوع...",
+                            testTag = "pos_product_search_input"
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        if (filteredProducts.isEmpty()) {
+                            EmptyStateCard(
+                                icon = Icons.Rounded.PointOfSale,
+                                title = "لا توجد أصناف مطابقة للبحث",
+                                subtitle = "جرّب البحث بكلمة أخرى أو امسح خانة البحث.",
+                                primaryActionLabel = "مسح البحث",
+                                onPrimaryAction = { productSearchQuery = "" }
+                            )
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 152.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(
+                                    bottom = if (cartItems.isNotEmpty()) 104.dp else 20.dp
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            ) {
+                                items(filteredProducts, key = { it.id }) { product ->
+                                    PoultryProductCard(
+                                        product = product,
+                                        saleType = saleType,
+                                        invoiceKind = invoiceKind,
+                                        currency = store.currency,
+                                        showCost = backupPrefs.showCostInPos,
+                                        onTap = { selectedProductForScale = product },
+                                        onEdit = { editingProduct = product }
+                                    )
+                                }
                             }
                         }
                     }
@@ -818,6 +831,9 @@ fun PosScreen(
             onPrintCustomerPdf = onPrintCustomerPdf,
             onShareCustomerWhatsapp = onShareCustomerWhatsapp,
             onSendCustomerTelegram = onSendCustomerTelegram,
+            onOpenInvoice = onOpenInvoice,
+            onEditInvoice = onEditInvoice,
+            onOpenPayment = onOpenPayment,
             onComplete = { cust, method, discount, paid, notes ->
                 onCompleteSale(cust, method, discount, paid, notes, invoiceKind) {
                     selectedCustomerId = null
@@ -858,6 +874,18 @@ fun PosScreen(
             onPrintPdf = { onPrintCustomerPdf(latestCust) },
             onSendWhatsappPdf = { onShareCustomerWhatsapp(latestCust) },
             onSendTelegramPdf = { onSendCustomerTelegram(latestCust) },
+            onOpenInvoice = { inv ->
+                posInspectingCustomer = null
+                onOpenInvoice(inv)
+            },
+            onEditInvoice = { inv ->
+                posInspectingCustomer = null
+                onEditInvoice(inv)
+            },
+            onOpenPayment = { p ->
+                posInspectingCustomer = null
+                onOpenPayment(p)
+            },
             onCollectPayment = null,
             backToInvoiceLabel = if (invoiceKind == InvoiceKind.PURCHASE) "رجوع لفاتورة الشراء" else "رجوع لفاتورة البيع",
             onDismiss = { posInspectingCustomer = null }
@@ -1049,29 +1077,29 @@ private fun WeighingCalculatorSheet(
     }
     var tarePerCrateStr by remember(existingItem, defaultCrateWeightKg) {
         mutableStateOf(
-            existingItem?.tarePerCrateKg?.takeIf { it > 0 }?.toString()
-                ?: formatNumber(defaultCrateWeightKg).replace(",", "")
+            existingItem?.tarePerCrateKg?.takeIf { it > 0 }?.let(::formatInputNumber)
+                ?: formatInputNumber(defaultCrateWeightKg)
         )
     }
     var grossOrNetStr by remember(existingItem) {
         mutableStateOf(
             existingItem?.let {
-                if (it.crateCount > 0) it.grossWeightKg.toString() else it.netWeightKg.toString()
+                formatInputNumber(if (it.crateCount > 0) it.grossWeightKg else it.netWeightKg)
             }.orEmpty()
         )
     }
     var priceStr by remember(initialPricePerKg) {
-        mutableStateOf(formatNumber(initialPricePerKg).replace(",", ""))
+        mutableStateOf(formatInputNumber(initialPricePerKg))
     }
 
-    val birds = birdsStr.toLongOrNull() ?: 0L
-    val crates = if (useCrates) (cratesStr.toLongOrNull() ?: 0L) else 0L
-    val tarePerCrate = if (useCrates) (tarePerCrateStr.toDoubleOrNull() ?: 0.0) else 0.0
-    val rawWeight = grossOrNetStr.toDoubleOrNull() ?: 0.0
+    val birds = parseLongInput(birdsStr) ?: 0L
+    val crates = if (useCrates) (parseLongInput(cratesStr) ?: 0L) else 0L
+    val tarePerCrate = if (useCrates) (parseNumberInput(tarePerCrateStr) ?: 0.0) else 0.0
+    val rawWeight = parseNumberInput(grossOrNetStr) ?: 0.0
     val totalTare = roundWeight(crates * tarePerCrate)
     val netWeight = roundWeight(if (useCrates) (rawWeight - totalTare).coerceAtLeast(0.0) else rawWeight.coerceAtLeast(0.0))
     val grossWeight = if (useCrates) rawWeight else netWeight
-    val pricePerKg = priceStr.toDoubleOrNull() ?: 0.0
+    val pricePerKg = parseNumberInput(priceStr) ?: 0.0
     val avgPerBird = if (birds > 0 && netWeight > 0) netWeight / birds else 0.0
     val lineTotal = roundMoney(netWeight * pricePerKg)
 
@@ -1202,7 +1230,7 @@ private fun WeighingCalculatorSheet(
                             .clickable { birdsStr = q.toString() }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text("$q طائر", style = MaterialTheme.typography.labelMedium)
+                            Text("${localizeNumber(q)} طائر", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -1253,7 +1281,7 @@ private fun WeighingCalculatorSheet(
                 ) {
                     if (useCrates) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("الفارغ المخصوم ($crates × ${formatNumber(tarePerCrate)})", style = MaterialTheme.typography.bodySmall)
+                            Text("الفارغ المخصوم (${localizeNumber(crates)} × ${formatNumber(tarePerCrate)})", style = MaterialTheme.typography.bodySmall)
                             Text("- ${formatWeight(totalTare)}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -1323,6 +1351,9 @@ private fun CheckoutSheet(
     onPrintCustomerPdf: (Customer) -> Unit,
     onShareCustomerWhatsapp: (Customer) -> Unit,
     onSendCustomerTelegram: (Customer) -> Unit,
+    onOpenInvoice: (Invoice) -> Unit,
+    onEditInvoice: (Invoice) -> Unit,
+    onOpenPayment: (CustomerPayment) -> Unit,
     onComplete: (Customer?, PaymentMethod, Double, Double, String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1349,7 +1380,7 @@ private fun CheckoutSheet(
     val totalWithOld = roundMoney(totalAmount + previousAbsoluteDue)
     val maxPayable = if (selectedCustomer != null) totalWithOld else totalAmount
     val enteredPaid = when {
-        paidStr.isNotBlank() -> roundMoney((paidStr.toDoubleOrNull() ?: 0.0).coerceIn(0.0, maxPayable))
+        paidStr.isNotBlank() -> roundMoney((parseNumberInput(paidStr) ?: 0.0).coerceIn(0.0, maxPayable))
         paymentMethod == PaymentMethod.CREDIT -> 0.0
         else -> totalAmount
     }
@@ -1438,7 +1469,7 @@ private fun CheckoutSheet(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.productName, style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "${item.birdCount} طائر • صافي ${formatWeight(item.netWeightKg)} × ${formatNumber(item.pricePerKg)}",
+                                "${localizeNumber(item.birdCount)} طائر • صافي ${formatWeight(item.netWeightKg)} × ${formatNumber(item.pricePerKg)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1469,65 +1500,42 @@ private fun CheckoutSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ExposedDropdownMenuBox(
-                    expanded = customerExpanded,
-                    onExpandedChange = { customerExpanded = it },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    OutlinedTextField(
-                        value = selectedCustomer?.let { "${it.name} (${it.typeEnum().badgeAr})" }
-                            ?: when {
-                                isPurchase -> "مورد نقدي (اضغط للاختيار)"
-                                saleType == SaleType.WHOLESALE -> "تاجر نقدي (اضغط للاختيار)"
-                                else -> "عميل نقدي (اختياري)"
-                            },
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text(if (isPurchase) "المورد / المزرعة" else "العميل / التاجر") },
-                        leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = customerExpanded) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                OutlinedTextField(
+                    value = selectedCustomer?.let { "${it.name} (${it.typeEnum().badgeAr})" }
+                        ?: when {
+                            isPurchase -> "مورد نقدي (اضغط للاختيار)"
+                            saleType == SaleType.WHOLESALE -> "تاجر نقدي (اضغط للاختيار)"
+                            else -> "عميل نقدي (اختياري)"
+                        },
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(if (isPurchase) "المورد / المزرعة" else "العميل / التاجر") },
+                    leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                    trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, contentDescription = null) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { customerExpanded = true }
+                        .testTag("checkout_customer_picker_field")
+                )
+
+                if (customerExpanded) {
+                    SearchableCustomerPickerSheet(
+                        title = if (isPurchase) "اختيار المورد / المزرعة" else "اختيار العميل / التاجر",
+                        customers = customers,
+                        currency = currency,
+                        cashOptionLabel = if (isPurchase) "مورد نقدي (بدون حساب)" else "عميل / تاجر نقدي (بدون حساب)",
+                        addNewOptionLabel = if (isPurchase) "إضافة مورد / عميل جديد" else "إضافة عميل / مورد جديد",
+                        accentColor = accentColor,
+                        onSelect = { cust ->
+                            onCustomerChange(cust)
+                            customerExpanded = false
+                        },
+                        onAddNew = {
+                            customerExpanded = false
+                            onOpenAddCustomer()
+                        },
+                        onDismiss = { customerExpanded = false }
                     )
-                    ExposedDropdownMenu(
-                        expanded = customerExpanded,
-                        onDismissRequest = { customerExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = accentColor) },
-                            text = {
-                                Text(
-                                    text = if (isPurchase) "➕ إضافة مورد / عميل جديد" else "➕ إضافة عميل / مورد جديد",
-                                    fontWeight = FontWeight.Bold,
-                                    color = accentColor
-                                )
-                            },
-                            onClick = {
-                                customerExpanded = false
-                                onOpenAddCustomer()
-                            }
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(if (isPurchase) "مورد نقدي (بدون حساب)" else "عميل / تاجر نقدي (بدون حساب)") },
-                            onClick = {
-                                onCustomerChange(null)
-                                customerExpanded = false
-                            }
-                        )
-                        customers.forEach { cust ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text("${cust.name} — ${cust.typeEnum().badgeAr} (${formatBalanceStatus(cust.debtBalance, currency)})")
-                                },
-                                onClick = {
-                                    onCustomerChange(cust)
-                                    customerExpanded = false
-                                }
-                            )
-                        }
-                    }
                 }
 
                 OutlinedButton(
@@ -1700,7 +1708,7 @@ private fun CheckoutSheet(
                         selected = kotlin.math.abs(enteredPaid - totalWithOld) < 0.01,
                         onClick = {
                             if (paymentMethod == PaymentMethod.CREDIT) paymentMethod = PaymentMethod.CASH
-                            paidStr = formatNumber(totalWithOld).replace(",", "")
+                            paidStr = formatInputNumber(totalWithOld)
                         },
                         label = { Text("الفاتورة + السابق (${formatNumber(totalWithOld)})", maxLines = 1) },
                         modifier = Modifier.testTag("checkout_pay_all_with_old")
@@ -1709,7 +1717,7 @@ private fun CheckoutSheet(
                         selected = kotlin.math.abs(enteredPaid - totalAmount) < 0.01,
                         onClick = {
                             if (paymentMethod == PaymentMethod.CREDIT) paymentMethod = PaymentMethod.CASH
-                            paidStr = formatNumber(totalAmount).replace(",", "")
+                            paidStr = formatInputNumber(totalAmount)
                         },
                         label = { Text("الفاتورة فقط (${formatNumber(totalAmount)})", maxLines = 1) },
                         modifier = Modifier.testTag("checkout_pay_invoice_only")
@@ -1922,18 +1930,70 @@ private fun CheckoutSheet(
                 }
             }
 
-            if (remaining > 0.0 && selectedCustomer == null) {
+            val hasRealCustomer = selectedCustomer != null && selectedCustomer.id.isNotBlank()
+            val isCreditSaleWithoutCustomer = !isPurchase && !hasRealCustomer &&
+                (remaining > 0.009 || paymentMethod == PaymentMethod.CREDIT)
+
+            if (isCreditSaleWithoutCustomer) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("credit_sale_requires_customer_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (remaining > 0.009) {
+                                "لا يمكن استكمال فاتورة بيع أجل دون اختيار عميل حقيقي مسجل لتحميل المبلغ المتبقي (${formatMoney(remaining, currency)}) على حسابه."
+                            } else {
+                                "لا يمكن استكمال فاتورة بيع أجل دون اختيار عميل حقيقي مسجل."
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { customerExpanded = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("credit_sale_pick_customer_button")
+                            ) {
+                                Text("اختيار عميل", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenAddCustomer,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("credit_sale_add_customer_button")
+                            ) {
+                                Text("عميل جديد", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            } else if (isPurchase && remaining > 0.0 && !hasRealCustomer) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = AmberContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (isPurchase) {
-                            "تنبيه: يفضل اختيار مورد لتسجيل المبلغ المتبقي له (${formatMoney(remaining, currency)}) على حسابه."
-                        } else {
-                            "تنبيه: يفضل اختيار تاجر أو عميل لتسجيل المبلغ الآجل (${formatMoney(remaining, currency)}) على حسابه."
-                        },
+                        text = "تنبيه: يفضل اختيار مورد لتسجيل المبلغ المتبقي له (${formatMoney(remaining, currency)}) على حسابه.",
                         style = MaterialTheme.typography.bodySmall,
                         color = AmberWholesale,
                         modifier = Modifier.padding(10.dp)
@@ -1943,7 +2003,7 @@ private fun CheckoutSheet(
 
             Button(
                 onClick = {
-                    val hasAnyRemaining = !isPurchase && (remaining > 0.0 || (selectedCustomer != null && finalSignedBalanceAfter > 0.01))
+                    val hasAnyRemaining = !isPurchase && (remaining > 0.0 || (hasRealCustomer && finalSignedBalanceAfter > 0.01))
                     val finalNotes = if (hasAnyRemaining) {
                         appendDueDateNote(notes, dueDateMs)
                     } else {
@@ -1951,7 +2011,7 @@ private fun CheckoutSheet(
                     }
                     onComplete(selectedCustomer, paymentMethod, 0.0, enteredPaid, finalNotes)
                 },
-                enabled = !isBusy && cartItems.isNotEmpty(),
+                enabled = !isBusy && cartItems.isNotEmpty() && !isCreditSaleWithoutCustomer,
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = if (isPurchase) SupplierTeal else EmeraldVibrant),
                 modifier = Modifier
@@ -1965,7 +2025,11 @@ private fun CheckoutSheet(
                     Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(22.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (isPurchase) "إتمام فاتورة الشراء وإضافة للمخزون" else "إتمام البيع وحفظ نسخة تلقائية",
+                        text = when {
+                            isCreditSaleWithoutCustomer -> "اختر عميلاً لإتمام البيع الآجل"
+                            isPurchase -> "إتمام فاتورة الشراء وإضافة للمخزون"
+                            else -> "إتمام البيع وحفظ نسخة تلقائية"
+                        },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                 }
@@ -2007,6 +2071,18 @@ private fun CheckoutSheet(
             onPrintPdf = { onPrintCustomerPdf(latestCust) },
             onSendWhatsappPdf = { onShareCustomerWhatsapp(latestCust) },
             onSendTelegramPdf = { onSendCustomerTelegram(latestCust) },
+            onOpenInvoice = { inv ->
+                inspectingCustomer = null
+                onOpenInvoice(inv)
+            },
+            onEditInvoice = { inv ->
+                inspectingCustomer = null
+                onEditInvoice(inv)
+            },
+            onOpenPayment = { p ->
+                inspectingCustomer = null
+                onOpenPayment(p)
+            },
             onCollectPayment = null,
             backToInvoiceLabel = "رجوع للفاتورة الحالية",
             onDismiss = { inspectingCustomer = null }

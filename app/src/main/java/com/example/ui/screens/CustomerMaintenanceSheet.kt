@@ -66,6 +66,8 @@ import com.example.data.Customer
 import com.example.data.CustomerType
 import com.example.data.formatMoney
 import com.example.data.localizeNumber
+import com.example.data.normalizeDigitsToAscii
+import com.example.ui.components.AppSearchField
 import com.example.ui.theme.AmberWholesale
 import com.example.ui.theme.TelegramBlue
 import com.example.ui.theme.WhatsAppGreen
@@ -167,8 +169,11 @@ fun CustomerMaintenanceSheet(
         if (q.isEmpty()) customers
         else {
             val nq = normalizeArabicName(q)
+            val dq = normalizeDigitsToAscii(q)
             customers.filter {
-                normalizeArabicName(it.name).contains(nq) || it.phone.contains(q)
+                normalizeArabicName(it.name).contains(nq) ||
+                    normalizeDigitsToAscii(it.phone).contains(dq) ||
+                    it.notes.contains(q, ignoreCase = true)
             }
         }
     }
@@ -362,16 +367,11 @@ fun CustomerMaintenanceSheet(
                 }
             } else {
                 // Tab 1: Search + Edit + Multi-Select Merge/Delete
-                OutlinedTextField(
+                AppSearchField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("بحث بالاسم أو رقم الهاتف...") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("customer_maintenance_search_input")
+                    placeholder = "بحث بالاسم أو رقم الهاتف أو الملاحظات...",
+                    testTag = "customer_maintenance_search_input"
                 )
 
                 Row(

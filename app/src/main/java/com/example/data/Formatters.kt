@@ -12,9 +12,47 @@ private val westernSymbols = DecimalFormatSymbols(Locale.US)
 private val moneyFormat = ThreadLocal.withInitial { DecimalFormat("#,##0.##", westernSymbols) }
 private val weightFormat = ThreadLocal.withInitial { DecimalFormat("#,##0.###", westernSymbols) }
 private val intFormat = ThreadLocal.withInitial { DecimalFormat("#,##0", westernSymbols) }
+private val inputNumberFormat = ThreadLocal.withInitial { DecimalFormat("0.###", westernSymbols) }
 private val dateTimeFormat = ThreadLocal.withInitial { SimpleDateFormat("yyyy/MM/dd • hh:mm a", Locale("ar")) }
 private val timeShortFormat = ThreadLocal.withInitial { SimpleDateFormat("MM/dd hh:mm a", Locale("ar")) }
 private val fileStampFormat = ThreadLocal.withInitial { SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US) }
+
+fun normalizeDigitsToAscii(input: String): String {
+    val sb = StringBuilder(input.length)
+    for (ch in input) {
+        when (ch) {
+            in '٠'..'٩' -> sb.append(('0' + (ch - '٠')))
+            in '۰'..'۹' -> sb.append(('0' + (ch - '۰')))
+            '٫' -> sb.append('.')
+            '٬', ',' -> Unit
+            else -> sb.append(ch)
+        }
+    }
+    return sb.toString()
+}
+
+fun parseNumberInput(input: String): Double? =
+    normalizeDigitsToAscii(input).trim().toDoubleOrNull()
+
+fun parseLongInput(input: String): Long? =
+    normalizeDigitsToAscii(input).trim().toLongOrNull()
+
+fun parseIntInput(input: String): Int? =
+    normalizeDigitsToAscii(input).trim().toIntOrNull()
+
+fun formatInputNumber(value: Double): String =
+    inputNumberFormat.get()!!.format(roundWeight(value))
+
+fun matchesSearch(query: String, vararg fields: String): Boolean {
+    val normalizedQuery = normalizeDigitsToAscii(query).trim()
+    if (normalizedQuery.isEmpty()) return true
+    val tokens = normalizedQuery.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return true
+    val normalizedFields = fields.map { normalizeDigitsToAscii(it) }
+    return tokens.all { token ->
+        normalizedFields.any { field -> field.contains(token, ignoreCase = true) }
+    }
+}
 
 fun localizeNumber(input: Any?): String {
     val str = input?.toString() ?: ""

@@ -77,13 +77,17 @@ import com.example.data.BackupManager
 import com.example.data.BackupPreferences
 import com.example.data.BackupSettingsStore
 import com.example.data.CashierRepository
+import com.example.data.Customer
+import com.example.data.CustomerPayment
 import com.example.data.ExcelExportManager
+import com.example.data.Expense
 import com.example.data.Invoice
 import com.example.data.LocalCashierStore
 import com.example.data.NetworkSyncMonitor
 import com.example.data.PdfExportManager
 import com.example.data.StoreSettings
 import com.example.data.UiState
+import com.example.data.formatMoney
 import com.example.ui.AppBannerEvent
 import com.example.ui.BackupFileFormat
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -94,18 +98,24 @@ import com.example.ui.components.FloatingQuickToolsOverlay
 import com.example.ui.components.InvoiceReceiptSheet
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BackupScreen
+import com.example.ui.screens.CustomerAccountDetailSheet
 import com.example.ui.screens.CustomerMaintenanceSheet
 import com.example.ui.screens.CustomersScreen
 import com.example.ui.screens.DriveBackupsRestoreSheet
 import com.example.ui.screens.EditInvoiceSheet
+import com.example.ui.screens.EditReceiptVoucherSheet
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.HomeVoucherSheet
 import com.example.ui.screens.InventoryScreen
 import com.example.ui.screens.LocalBackupsManagerSheet
+import com.example.ui.screens.PaymentVoucherDetailSheet
 import com.example.ui.screens.PosScreen
+import com.example.ui.screens.ReceiptVoucherDetailSheet
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SmartAssistantSheet
 import com.example.ui.screens.TeamSyncSheet
+import com.example.ui.screens.VoucherKind
 import com.example.ui.screens.findDuplicateCustomerGroups
 import com.example.ui.theme.CashierTheme
 import com.google.firebase.auth.FirebaseAuth
@@ -294,6 +304,13 @@ private fun AuthenticatedCashierApp(
     var secondaryScreen by remember { mutableStateOf(SecondaryScreen.NONE) }
     var activeReceiptInvoice by remember { mutableStateOf<Invoice?>(null) }
     var editingInvoice by remember { mutableStateOf<Invoice?>(null) }
+    var activeReceiptPayment by remember { mutableStateOf<CustomerPayment?>(null) }
+    var editingReceiptPayment by remember { mutableStateOf<CustomerPayment?>(null) }
+    var deletingReceiptPayment by remember { mutableStateOf<CustomerPayment?>(null) }
+    var activeExpenseVoucher by remember { mutableStateOf<Expense?>(null) }
+    var editingExpenseVoucher by remember { mutableStateOf<Expense?>(null) }
+    var deletingExpenseVoucher by remember { mutableStateOf<Expense?>(null) }
+    var inspectingGlobalCustomer by remember { mutableStateOf<Customer?>(null) }
     var showTeamSyncSheet by remember { mutableStateOf(false) }
     var showLocalBackupsSheet by remember { mutableStateOf(false) }
     var showDriveBackupsSheet by remember { mutableStateOf(false) }
@@ -551,7 +568,9 @@ private fun AuthenticatedCashierApp(
                                 onSaveQuickNotes = viewModel::saveQuickNotes,
                                 onSendPaymentReminder = viewModel::sendPaymentReminderOnWhatsapp,
                                 onOpenInvoice = { activeReceiptInvoice = it },
-                                onEditInvoice = { editingInvoice = it }
+                                onEditInvoice = { editingInvoice = it },
+                                onOpenPayment = { activeReceiptPayment = it },
+                                onOpenExpense = { activeExpenseVoucher = it }
                             )
 
                             CashierTab.POS -> PosScreen(
@@ -584,7 +603,10 @@ private fun AuthenticatedCashierApp(
                                 onOpenTeamSync = { showTeamSyncSheet = true },
                                 onPrintCustomerPdf = { cust -> viewModel.printCustomerStatementPdf(context, cust) },
                                 onShareCustomerWhatsapp = viewModel::shareCustomerStatementOnWhatsapp,
-                                onSendCustomerTelegram = viewModel::sendCustomerStatementToTelegram
+                                onSendCustomerTelegram = viewModel::sendCustomerStatementToTelegram,
+                                onOpenInvoice = { activeReceiptInvoice = it },
+                                onEditInvoice = { editingInvoice = it },
+                                onOpenPayment = { activeReceiptPayment = it }
                             )
 
                             CashierTab.CUSTOMERS -> CustomersScreen(
@@ -600,7 +622,8 @@ private fun AuthenticatedCashierApp(
                                 onShareStatementWhatsapp = viewModel::shareCustomerStatementOnWhatsapp,
                                 onSendStatementTelegram = viewModel::sendCustomerStatementToTelegram,
                                 onOpenInvoice = { activeReceiptInvoice = it },
-                                onEditInvoice = { editingInvoice = it }
+                                onEditInvoice = { editingInvoice = it },
+                                onOpenPayment = { activeReceiptPayment = it }
                             )
 
                             CashierTab.REPORTS -> ReportsScreen(
@@ -612,6 +635,9 @@ private fun AuthenticatedCashierApp(
                                 payments = payments,
                                 products = products,
                                 onOpenInvoice = { activeReceiptInvoice = it },
+                                onEditInvoice = { editingInvoice = it },
+                                onOpenPayment = { activeReceiptPayment = it },
+                                onOpenExpense = { activeExpenseVoucher = it },
                                 onAddExpense = viewModel::addExpense,
                                 onDeleteExpense = viewModel::deleteExpense,
                                 onPrintReportPdf = { label, invs, exps ->
@@ -840,12 +866,197 @@ private fun AuthenticatedCashierApp(
             onPrintPdf = { viewModel.printInvoicePdf(context, inv) },
             onShareWhatsapp = { viewModel.shareInvoiceOnWhatsapp(inv) },
             onSendTelegram = { viewModel.sendInvoiceToTelegram(inv) },
+            onEdit = {
+                activeReceiptInvoice = null
+                editingInvoice = inv
+            },
             onVoid = {
                 viewModel.voidInvoice(inv) {
                     activeReceiptInvoice = null
                 }
             },
             onDismiss = { activeReceiptInvoice = null }
+        )
+    }
+
+    activeReceiptPayment?.let { rawPayment ->
+        val latestPayment = payments.firstOrNull { it.id == rawPayment.id } ?: rawPayment
+        val matchedCust = customers.firstOrNull { latestPayment.customerId.isNotBlank() && it.id == latestPayment.customerId }
+            ?: customers.firstOrNull { it.name.trim() == latestPayment.customerName.trim() }
+        ReceiptVoucherDetailSheet(
+            payment = latestPayment,
+            currency = store.currency,
+            matchedCustomer = matchedCust,
+            onOpenCustomerAccount = matchedCust?.let { cust ->
+                {
+                    activeReceiptPayment = null
+                    inspectingGlobalCustomer = cust
+                }
+            },
+            onEdit = {
+                activeReceiptPayment = null
+                editingReceiptPayment = latestPayment
+            },
+            onDelete = if (isLocalMode) {
+                {
+                    activeReceiptPayment = null
+                    deletingReceiptPayment = latestPayment
+                }
+            } else null,
+            onDismiss = { activeReceiptPayment = null }
+        )
+    }
+
+    editingReceiptPayment?.let { pay ->
+        EditReceiptVoucherSheet(
+            payment = pay,
+            currency = store.currency,
+            isBusy = isBusy,
+            onSave = { amount, method, kind, notes ->
+                viewModel.updateCustomerPayment(
+                    original = pay,
+                    newAmount = amount,
+                    newMethod = method,
+                    newKind = kind,
+                    newNotes = notes
+                ) {
+                    editingReceiptPayment = null
+                }
+            },
+            onDismiss = { editingReceiptPayment = null }
+        )
+    }
+
+    deletingReceiptPayment?.let { pay ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deletingReceiptPayment = null },
+            title = { androidx.compose.material3.Text("حذف سند القبض") },
+            text = { androidx.compose.material3.Text("سيتم حذف سند \"${pay.customerName}\" بمبلغ ${formatMoney(pay.amount, store.currency)} وإرجاع المبلغ لرصيد الحساب.") },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = {
+                        viewModel.deleteLocalPayment(pay)
+                        deletingReceiptPayment = null
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.error
+                    )
+                ) { androidx.compose.material3.Text("حذف") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { deletingReceiptPayment = null }) {
+                    androidx.compose.material3.Text("إلغاء")
+                }
+            }
+        )
+    }
+
+    activeExpenseVoucher?.let { rawExp ->
+        val latestExp = expenses.firstOrNull { it.id == rawExp.id } ?: rawExp
+        val matchedCust = customers.firstOrNull { cust ->
+            val q = latestExp.title.trim()
+            q.isNotBlank() && (cust.name.trim() == q || q.contains(cust.name.trim()))
+        }
+        PaymentVoucherDetailSheet(
+            expense = latestExp,
+            currency = store.currency,
+            matchedCustomer = matchedCust,
+            onOpenCustomerAccount = matchedCust?.let { cust ->
+                {
+                    activeExpenseVoucher = null
+                    inspectingGlobalCustomer = cust
+                }
+            },
+            onEdit = {
+                activeExpenseVoucher = null
+                editingExpenseVoucher = latestExp
+            },
+            onDelete = {
+                activeExpenseVoucher = null
+                deletingExpenseVoucher = latestExp
+            },
+            onDismiss = { activeExpenseVoucher = null }
+        )
+    }
+
+    editingExpenseVoucher?.let { exp ->
+        HomeVoucherSheet(
+            initialKind = VoucherKind.PAYMENT,
+            editingExpense = exp,
+            customers = customers,
+            currency = store.currency,
+            onSaveReceipt = { _, _, _, _ -> },
+            onSavePayment = { _, _, _, _ -> },
+            onUpdatePayment = { original, title, category, amount, notes ->
+                viewModel.updateExpense(original, title, category, amount, notes) {
+                    editingExpenseVoucher = null
+                }
+            },
+            onOpenCustomers = {
+                editingExpenseVoucher = null
+                currentTab = CashierTab.CUSTOMERS
+            },
+            onDismiss = { editingExpenseVoucher = null }
+        )
+    }
+
+    deletingExpenseVoucher?.let { exp ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deletingExpenseVoucher = null },
+            title = { androidx.compose.material3.Text("حذف سند الصرف") },
+            text = { androidx.compose.material3.Text("هل تريد حذف سند \"${exp.title}\" بمبلغ ${formatMoney(exp.amount, store.currency)}؟") },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = {
+                        viewModel.deleteExpense(exp.id)
+                        deletingExpenseVoucher = null
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.error
+                    )
+                ) { androidx.compose.material3.Text("حذف") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { deletingExpenseVoucher = null }) {
+                    androidx.compose.material3.Text("إلغاء")
+                }
+            }
+        )
+    }
+
+    inspectingGlobalCustomer?.let { rawCust ->
+        val latestCust = customers.firstOrNull { it.id == rawCust.id }
+            ?: customers.firstOrNull { it.name.trim() == rawCust.name.trim() }
+            ?: rawCust
+        val custInvoices = invoices.filter {
+            (latestCust.id.isNotBlank() && it.customerId == latestCust.id) ||
+                it.customerName.trim() == latestCust.name.trim()
+        }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+        val custPayments = payments.filter {
+            (latestCust.id.isNotBlank() && it.customerId == latestCust.id) ||
+                it.customerName.trim() == latestCust.name.trim()
+        }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+        CustomerAccountDetailSheet(
+            customer = latestCust,
+            store = store,
+            invoices = custInvoices,
+            payments = custPayments,
+            onPrintPdf = { viewModel.printCustomerStatementPdf(context, latestCust) },
+            onSendWhatsappPdf = { viewModel.shareCustomerStatementOnWhatsapp(latestCust) },
+            onSendTelegramPdf = { viewModel.sendCustomerStatementToTelegram(latestCust) },
+            onOpenInvoice = { inv ->
+                inspectingGlobalCustomer = null
+                activeReceiptInvoice = inv
+            },
+            onEditInvoice = { inv ->
+                inspectingGlobalCustomer = null
+                editingInvoice = inv
+            },
+            onOpenPayment = { p ->
+                inspectingGlobalCustomer = null
+                activeReceiptPayment = p
+            },
+            onDismiss = { inspectingGlobalCustomer = null }
         )
     }
 

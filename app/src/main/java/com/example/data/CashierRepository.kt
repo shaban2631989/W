@@ -980,6 +980,59 @@ class CashierRepository(
         }
     }
 
+    suspend fun updateCustomerPayment(
+        original: CustomerPayment,
+        newAmount: Double,
+        newMethod: PaymentMethod,
+        newKind: PaymentKind,
+        newNotes: String,
+        workspaceOwnerUid: String = ""
+    ): Result<Unit> {
+        var path = "users/unknown/payments/${original.id}"
+        return try {
+            requireUserId()
+            val uid = resolveWorkspaceUid(workspaceOwnerUid)
+            require(original.id.isNotBlank()) { "معرّف السند غير صالح." }
+            val safeAmount = roundMoney(newAmount)
+            require(safeAmount > 0.0) { "أدخل مبلغاً أكبر من صفر." }
+            val safeMethod = if (newMethod == PaymentMethod.TRANSFER) PaymentMethod.TRANSFER else PaymentMethod.CASH
+            val oldDelta = if (original.paymentKindEnum() == PaymentKind.SUPPLIER_PAYOUT) original.amount else -original.amount
+            val newDelta = if (newKind == PaymentKind.SUPPLIER_PAYOUT) safeAmount else -safeAmount
+            val netDelta = roundMoney(newDelta - oldDelta)
+
+            val batch = db.batch()
+            val paymentRef = userDoc(uid).collection("payments").document(original.id)
+            path = paymentRef.path
+            batch.update(
+                paymentRef,
+                mapOf(
+                    "amount" to safeAmount,
+                    "paymentMethod" to safeMethod.name,
+                    "paymentKind" to newKind.name,
+                    "notes" to newNotes.trim().take(250),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (original.customerId.isNotBlank() && kotlin.math.abs(netDelta) > 0.0001) {
+                val customerRef = userDoc(uid).collection("customers").document(original.customerId)
+                batch.update(
+                    customerRef,
+                    mapOf(
+                        "debtBalance" to FieldValue.increment(netDelta),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().awaitQueuedOrOnline()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     // ---- Invoices (Atomic Sale or Purchase Checkout) ----
 
     suspend fun createInvoice(
@@ -1023,6 +1076,9 @@ class CashierRepository(
             val safeTotalCollected = roundMoney(paidAmount.coerceIn(0.0, maxPayable))
             val safePaid = roundMoney(safeTotalCollected.coerceAtMost(totalAmount))
             val remaining = roundMoney((totalAmount - safePaid).coerceAtLeast(0.0))
+            require(!(invoiceKind == InvoiceKind.SALE && !hasCustomer && (paymentMethod == PaymentMethod.CREDIT || remaining > 0.009))) {
+                "لا يمكن استكمال فاتورة بيع أجل دون اختيار عميل حقيقي."
+            }
             val oldDebtPaid = if (hasCustomer) roundMoney((safeTotalCollected - safePaid).coerceIn(0.0, payableOldBalance)) else 0.0
             val estimatedCost = if (invoiceKind == InvoiceKind.PURCHASE) totalAmount else roundMoney(lineItems.sumOf { it.netWeightKg * it.costPerKg })
 
@@ -1274,6 +1330,9 @@ class CashierRepository(
             val totalAmount = roundMoney((subtotal - safeDiscount).coerceAtLeast(0.0))
             val safePaid = roundMoney(paidAmount.coerceIn(0.0, totalAmount))
             val remaining = roundMoney((totalAmount - safePaid).coerceAtLeast(0.0))
+            require(!(!isPurchase && original.customerId.isBlank() && (paymentMethod == PaymentMethod.CREDIT || remaining > 0.009))) {
+                "لا يمكن تحويل فاتورة بدون عميل حقيقي إلى بيع أجل."
+            }
             val estimatedCost = if (isPurchase) {
                 totalAmount
             } else {

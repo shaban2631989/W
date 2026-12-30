@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.TrendingUp
@@ -110,6 +111,8 @@ import com.example.data.PaymentKind
 import com.example.data.SyncStatusUi
 import com.example.data.formatBalanceStatus
 import com.example.data.localizeNumber
+import com.example.data.matchesSearch
+import com.example.ui.components.AppSearchField
 import com.example.ui.components.BulkPriceEditorSheet
 import com.example.ui.theme.AmberWholesale
 import com.example.ui.theme.DriveAmber
@@ -190,6 +193,8 @@ fun HomeScreen(
     onSendPaymentReminder: (CustomerOverdueInfo) -> Unit,
     onOpenInvoice: (Invoice) -> Unit = {},
     onEditInvoice: (Invoice) -> Unit = {},
+    onOpenPayment: (CustomerPayment) -> Unit = {},
+    onOpenExpense: (Expense) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var period by remember { mutableStateOf(HomePeriod.TODAY) }
@@ -199,6 +204,7 @@ fun HomeScreen(
     var showNotesSheet by remember { mutableStateOf(false) }
     var showCustomerPdfPicker by remember { mutableStateOf(false) }
     var showInvoicesSheet by remember { mutableStateOf(false) }
+    var showGlobalSearch by remember { mutableStateOf(false) }
 
     // Voucher sheets & confirmation dialogs
     var showVoucherSheet by remember { mutableStateOf(false) }
@@ -249,11 +255,34 @@ fun HomeScreen(
         payments.filter { (it.createdAt?.toDate()?.time ?: System.currentTimeMillis()) >= periodStartMs }
     }
 
-    val recentVouchers = remember(filteredPayments, filteredExpenses) {
+    var voucherSearchQuery by remember { mutableStateOf("") }
+    val allPeriodVouchers = remember(filteredPayments, filteredExpenses) {
         (filteredPayments.map { HomeVoucherRow.Receipt(it) } +
             filteredExpenses.map { HomeVoucherRow.Payment(it) })
             .sortedByDescending { it.sortMs }
-            .take(8)
+    }
+    val recentVouchers = remember(allPeriodVouchers, voucherSearchQuery) {
+        val base = if (voucherSearchQuery.isBlank()) allPeriodVouchers
+        else allPeriodVouchers.filter { row ->
+            when (row) {
+                is HomeVoucherRow.Receipt -> matchesSearch(
+                    voucherSearchQuery,
+                    row.payment.customerName,
+                    row.payment.paymentKindEnum().labelAr,
+                    row.payment.paymentEnum().labelAr,
+                    row.payment.notes,
+                    row.payment.amount.toString()
+                )
+                is HomeVoucherRow.Payment -> matchesSearch(
+                    voucherSearchQuery,
+                    row.expense.title,
+                    row.expense.categoryEnum().labelAr,
+                    row.expense.notes,
+                    row.expense.amount.toString()
+                )
+            }
+        }
+        base.take(if (voucherSearchQuery.isBlank()) 8 else 30)
     }
 
     val totalSales = remember(completedSales) { completedSales.sumOf { it.totalAmount } }
@@ -500,6 +529,43 @@ fun HomeScreen(
                         imageVector = Icons.Rounded.Settings,
                         contentDescription = "الإعدادات",
                         tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        // Unified Global Search Bar (Search anything in the app)
+        item {
+            Surface(
+                onClick = { showGlobalSearch = true },
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("home_global_search_bar")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "بحث شامل في التطبيق",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "ابحث عن أي شيء: عميل، فاتورة، صنف، سند، تقرير...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -1077,6 +1143,15 @@ fun HomeScreen(
         }
 
         item {
+            if (allPeriodVouchers.isNotEmpty()) {
+                AppSearchField(
+                    value = voucherSearchQuery,
+                    onValueChange = { voucherSearchQuery = it },
+                    placeholder = "ابحث في السندات (الاسم، البيان، المبلغ)...",
+                    modifier = Modifier.padding(bottom = 8.dp),
+                    testTag = "home_vouchers_search_input"
+                )
+            }
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -1128,7 +1203,7 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 56.dp)
-                                            .clickable { inspectingVoucherCustomer = resolvedCustomer }
+                                            .clickable { onOpenPayment(p) }
                                             .padding(horizontal = 12.dp, vertical = 10.dp)
                                             .testTag("home_voucher_receipt_${p.id}"),
                                         verticalAlignment = Alignment.CenterVertically
@@ -1171,7 +1246,7 @@ fun HomeScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "اضغط لعرض حساب الشخص بالكامل ◀",
+                                                text = "اضغط للتفاصيل والتعديل ◀",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                                 color = MaterialTheme.colorScheme.primary,
                                                 maxLines = 1
@@ -1215,7 +1290,7 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 56.dp)
-                                            .clickable { inspectingExpenseVoucher = e }
+                                            .clickable { onOpenExpense(e) }
                                             .padding(horizontal = 12.dp, vertical = 10.dp)
                                             .testTag("home_voucher_payment_${e.id}"),
                                         verticalAlignment = Alignment.CenterVertically
@@ -1251,7 +1326,7 @@ fun HomeScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "اضغط لعرض التفاصيل ◀",
+                                                text = "اضغط للتفاصيل والتعديل ◀",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                                 color = MaterialTheme.colorScheme.primary,
                                                 maxLines = 1
@@ -1610,6 +1685,10 @@ fun HomeScreen(
                 inspectingVoucherCustomer = null
                 onEditInvoice(inv)
             },
+            onOpenPayment = { p ->
+                inspectingVoucherCustomer = null
+                onOpenPayment(p)
+            },
             onCollectPayment = if (canCollect) {
                 {
                     inspectingVoucherCustomer = null
@@ -1648,6 +1727,48 @@ fun HomeScreen(
                 deletingExpense = exp
             },
             onDismiss = { inspectingExpenseVoucher = null }
+        )
+    }
+
+    if (showGlobalSearch) {
+        HomeGlobalSearchSheet(
+            store = store,
+            products = products,
+            customers = customers,
+            invoices = invoices,
+            payments = payments,
+            expenses = expenses,
+            onSelectCustomer = { cust -> inspectingVoucherCustomer = cust },
+            onSelectInvoice = onOpenInvoice,
+            onSelectProduct = onOpenInventory,
+            onSelectPayment = onOpenPayment,
+            onSelectExpense = onOpenExpense,
+            onOpenPos = onOpenPos,
+            onOpenInventory = onOpenInventory,
+            onOpenCustomers = onOpenCustomers,
+            onOpenReports = onOpenReports,
+            onOpenInvoicesList = { showInvoicesSheet = true },
+            onOpenBulkPrices = { showBulkPriceSheet = true },
+            onOpenReceiptVoucher = {
+                editingExpense = null
+                voucherInitialKind = VoucherKind.RECEIPT
+                showVoucherSheet = true
+            },
+            onOpenPaymentVoucher = {
+                editingExpense = null
+                voucherInitialKind = VoucherKind.PAYMENT
+                showVoucherSheet = true
+            },
+            onOpenNotes = { showNotesSheet = true },
+            onOpenOverdue = { showOverdueSheet = true },
+            onOpenCustomerPdfPicker = { showCustomerPdfPicker = true },
+            onOpenBackup = onOpenBackup,
+            onOpenLocalBackups = onOpenLocalBackups,
+            onOpenTeamSync = onOpenTeamSync,
+            onOpenSmartAssistant = onOpenSmartAssistant,
+            onOpenSettings = onOpenSettings,
+            onExportExcel = onShareExcelWhatsapp,
+            onDismiss = { showGlobalSearch = false }
         )
     }
 }
@@ -1804,6 +1925,11 @@ private fun CustomerPickerForPdfSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredCustomers = remember(customers, searchQuery) {
+        if (searchQuery.isBlank()) customers
+        else customers.filter { matchesSearch(searchQuery, it.name, it.phone, it.typeEnum().badgeAr, it.notes) }
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier
@@ -1816,9 +1942,17 @@ private fun CustomerPickerForPdfSheet(
                 Text("اختر العميل لإرسال كشف حساب PDF", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "إغلاق") }
             }
-            if (customers.isEmpty()) {
+            if (customers.isNotEmpty()) {
+                AppSearchField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = "ابحث بالاسم أو رقم الهاتف...",
+                    testTag = "home_pdf_customer_search_input"
+                )
+            }
+            if (filteredCustomers.isEmpty()) {
                 Text(
-                    "لا يوجد عملاء مسجلون بعد.",
+                    if (customers.isEmpty()) "لا يوجد عملاء مسجلون بعد." else "لا توجد نتائج مطابقة للبحث.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 16.dp)
@@ -1830,7 +1964,7 @@ private fun CustomerPickerForPdfSheet(
                         .heightIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(customers, key = { it.id }) { cust ->
+                    items(filteredCustomers, key = { it.id }) { cust ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
