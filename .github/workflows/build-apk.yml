@@ -26,12 +26,23 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache persistent debug keystore
+        id: cache-keystore
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: kashir-debug-keystore-v1
+
       - name: Prepare debug keystore and Android SDK licenses
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
+          if [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
-          fi
-          if [ ! -f debug.keystore ]; then
+          elif [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            echo "No keystore found in repo, secret, or cache — creating persistent debug.keystore"
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -42,6 +53,16 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
           fi
+          FINGERPRINTS=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true)
+          echo "Signing keystore fingerprint:"
+          echo "$FINGERPRINTS"
+          {
+            echo "### 🔐 APK Signing Fingerprints (for Firebase Google Sign-In)"
+            echo '```text'
+            echo "$FINGERPRINTS"
+            echo '```'
+            echo "If Google Sign-In closes immediately, add the **SHA1** above in [Firebase Project Settings](https://console.firebase.google.com/project/gen-lang-client-0250108818/settings/general) under \`com.aistudio.cashierpos.nqrmkx\`."
+          } >> "$GITHUB_STEP_SUMMARY"
           if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           fi
@@ -62,6 +83,11 @@ jobs:
           if ! grep -q "com.aistudio.cashierpos.nqrmkx" app/google-services.json; then
             echo "::error::app/google-services.json does not contain package com.aistudio.cashierpos.nqrmkx"
             exit 1
+          fi
+          KS_SHA1=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep "SHA1:" | head -n1 | sed 's/.*SHA1:[[:space:]]*//' | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          echo "Keystore SHA-1 (compact): $KS_SHA1"
+          if [ -n "$KS_SHA1" ] && ! grep -qi "$KS_SHA1" app/google-services.json; then
+            echo "::warning::Keystore SHA-1 ($KS_SHA1) is NOT registered in app/google-services.json! Add the SHA1 shown in the job summary to Firebase Console for Google Sign-In."
           fi
 
       - name: Build Debug APK

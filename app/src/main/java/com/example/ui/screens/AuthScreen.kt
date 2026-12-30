@@ -259,9 +259,10 @@ fun AuthScreen(
                             errorMessage = msg
                         },
                         scope = scope,
-                        onAuthCancelled = {
+                        onAuthCancelled = { detail ->
                             isLoading = false
-                            errorMessage = "تم إلغاء نافذة تسجيل الدخول أو أُغلقت تلقائياً قبل إرجاع الحساب. إذا تكرر ذلك عند اختيار الحساب فغالباً شهادة توقيع الـ APK لا تطابق المسجلة في Firebase (SHA-1). يمكنك إعادة المحاولة أو المتابعة محلياً."
+                            val extra = if (!detail.isNullOrBlank()) "\n($detail)" else ""
+                            errorMessage = "تم إلغاء نافذة تسجيل الدخول أو أُغلقت تلقائياً قبل إرجاع الحساب. إذا تكرر ذلك عند اختيار الحساب فغالباً شهادة توقيع الـ APK لا تطابق المسجلة في Firebase (SHA-1).$extra"
                         }
                     )
                 },

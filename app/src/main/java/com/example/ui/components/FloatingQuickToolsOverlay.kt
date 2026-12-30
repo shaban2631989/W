@@ -177,8 +177,8 @@ fun FloatingQuickToolsOverlay(
                 onClick = { showSideDock = true },
                 shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 4.dp, bottomEnd = 4.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.68f),
-                tonalElevation = 4.dp,
-                shadowElevation = 4.dp,
+                tonalElevation = 2.dp,
+                shadowElevation = 2.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -230,8 +230,8 @@ fun FloatingQuickToolsOverlay(
             } else {
                 MaterialTheme.colorScheme.onPrimaryContainer
             },
-            tonalElevation = 6.dp,
-            shadowElevation = 6.dp,
+            tonalElevation = 3.dp,
+            shadowElevation = 2.dp,
             border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
             modifier = Modifier
                 .offset { IntOffset(btnX, btnY) }

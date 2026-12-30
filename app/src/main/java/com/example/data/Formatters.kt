@@ -9,9 +9,12 @@ import java.util.Locale
 import kotlin.math.roundToLong
 
 private val westernSymbols = DecimalFormatSymbols(Locale.US)
-private val moneyFormat = DecimalFormat("#,##0.##", westernSymbols)
-private val weightFormat = DecimalFormat("#,##0.###", westernSymbols)
-private val intFormat = DecimalFormat("#,##0", westernSymbols)
+private val moneyFormat = ThreadLocal.withInitial { DecimalFormat("#,##0.##", westernSymbols) }
+private val weightFormat = ThreadLocal.withInitial { DecimalFormat("#,##0.###", westernSymbols) }
+private val intFormat = ThreadLocal.withInitial { DecimalFormat("#,##0", westernSymbols) }
+private val dateTimeFormat = ThreadLocal.withInitial { SimpleDateFormat("yyyy/MM/dd • hh:mm a", Locale("ar")) }
+private val timeShortFormat = ThreadLocal.withInitial { SimpleDateFormat("MM/dd hh:mm a", Locale("ar")) }
+private val fileStampFormat = ThreadLocal.withInitial { SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US) }
 
 fun localizeNumber(input: Any?): String {
     val str = input?.toString() ?: ""
@@ -31,34 +34,31 @@ fun roundMoney(value: Double): Double = (value * 100.0).roundToLong() / 100.0
 fun roundWeight(value: Double): Double = (value * 1000.0).roundToLong() / 1000.0
 
 fun formatMoney(value: Double, currency: String = "ج.م"): String {
-    val formattedNum = localizeNumber(moneyFormat.format(roundMoney(value)))
+    val formattedNum = localizeNumber(moneyFormat.get()!!.format(roundMoney(value)))
     return "$formattedNum $currency"
 }
 
-fun formatNumber(value: Double): String = localizeNumber(moneyFormat.format(roundMoney(value)))
+fun formatNumber(value: Double): String = localizeNumber(moneyFormat.get()!!.format(roundMoney(value)))
 
 fun formatWeight(kg: Double): String {
-    val formattedNum = localizeNumber(weightFormat.format(roundWeight(kg)))
+    val formattedNum = localizeNumber(weightFormat.get()!!.format(roundWeight(kg)))
     return "$formattedNum كجم"
 }
 
-fun formatInt(value: Long): String = localizeNumber(intFormat.format(value))
+fun formatInt(value: Long): String = localizeNumber(intFormat.get()!!.format(value))
 
 fun formatDateTime(timestamp: Timestamp?): String {
     val date = timestamp?.toDate() ?: return "الآن"
-    val fmt = SimpleDateFormat("yyyy/MM/dd • hh:mm a", Locale("ar"))
-    return localizeNumber(fmt.format(date))
+    return localizeNumber(dateTimeFormat.get()!!.format(date))
 }
 
 fun formatTimeShort(millis: Long): String {
     if (millis <= 0L) return "لم يتم بعد"
-    val fmt = SimpleDateFormat("MM/dd hh:mm a", Locale("ar"))
-    return localizeNumber(fmt.format(Date(millis)))
+    return localizeNumber(timeShortFormat.get()!!.format(Date(millis)))
 }
 
 fun formatFileStamp(millis: Long = System.currentTimeMillis()): String {
-    val fmt = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
-    return fmt.format(Date(millis))
+    return fileStampFormat.get()!!.format(Date(millis))
 }
 
 fun formatBalanceStatus(debtBalance: Double, currency: String = "ج.م"): String = when {
@@ -92,14 +92,14 @@ fun buildInvoiceReceiptText(invoice: Invoice, store: StoreSettings): String {
             if (item.birdCount > 0) add("${localizeNumber(item.birdCount)} فرخة")
             if (item.crateCount > 0) {
                 add("${localizeNumber(item.crateCount)} قفص")
-                add("قائم ${localizeNumber(weightFormat.format(item.grossWeightKg))}")
-                add("فارغ ${localizeNumber(weightFormat.format(item.tareWeightKg))}")
+                add("قائم ${localizeNumber(weightFormat.get()!!.format(item.grossWeightKg))}")
+                add("فارغ ${localizeNumber(weightFormat.get()!!.format(item.tareWeightKg))}")
             }
-            add("صافي *${localizeNumber(weightFormat.format(item.netWeightKg))} كجم*")
+            add("صافي *${localizeNumber(weightFormat.get()!!.format(item.netWeightKg))} كجم*")
         }.joinToString(" | ")
         sb.appendLine("   $details")
-        val unitPriceStr = localizeNumber(moneyFormat.format(item.pricePerKg))
-        val netWtStr = localizeNumber(weightFormat.format(item.netWeightKg))
+        val unitPriceStr = localizeNumber(moneyFormat.get()!!.format(item.pricePerKg))
+        val netWtStr = localizeNumber(weightFormat.get()!!.format(item.netWeightKg))
         sb.appendLine("   $unitPriceStr × $netWtStr = *${formatMoney(item.lineTotal, store.currency)}*")
     }
     sb.appendLine("━━━━━━━━━━━━━━━━")

@@ -206,27 +206,100 @@ fun ReportsScreen(
         payments.filter { (it.createdAt?.toDate()?.time ?: System.currentTimeMillis()) >= startTimeMs }
     }
 
-    val totalRevenue = completedSales.sumOf { it.totalAmount }
-    val wholesaleRevenue = completedSales.filter { it.saleTypeEnum() == SaleType.WHOLESALE }.sumOf { it.totalAmount }
-    val retailRevenue = completedSales.filter { it.saleTypeEnum() == SaleType.RETAIL }.sumOf { it.totalAmount }
-    val cashRevenue = completedSales.filter { it.paymentEnum() == PaymentMethod.CASH }.sumOf { it.totalAmount }
-    val transferRevenue = completedSales.filter { it.paymentEnum() == PaymentMethod.TRANSFER }.sumOf { it.totalAmount }
-    val creditRevenue = completedSales.filter { it.remainingAmount > 0.0 }.sumOf { it.remainingAmount }
-    val totalWeight = completedSales.sumOf { it.totalNetKg }
-    val grossProfit = completedSales.sumOf { it.estimatedProfit() }
-    val totalExpenses = filteredExpenses.sumOf { it.amount }
-    val netProfit = grossProfit - totalExpenses
+    val reportMetrics = remember(completedSales, completedPurchases, filteredInvoices, filteredExpenses, customers, products) {
+        var totalRevenue = 0.0
+        var wholesaleRevenue = 0.0
+        var retailRevenue = 0.0
+        var cashRevenue = 0.0
+        var transferRevenue = 0.0
+        var creditRevenue = 0.0
+        var totalWeight = 0.0
+        var grossProfit = 0.0
+        var creditCount = 0
+        var cashCount = 0
+        var transferCount = 0
+        var discountCount = 0
+        var wholesaleCount = 0
+        var retailCount = 0
+        for (inv in completedSales) {
+            totalRevenue += inv.totalAmount
+            totalWeight += inv.totalNetKg
+            grossProfit += inv.estimatedProfit()
+            when (inv.saleTypeEnum()) {
+                SaleType.WHOLESALE -> {
+                    wholesaleRevenue += inv.totalAmount
+                    wholesaleCount++
+                }
+                SaleType.RETAIL -> {
+                    retailRevenue += inv.totalAmount
+                    retailCount++
+                }
+            }
+            when (inv.paymentEnum()) {
+                PaymentMethod.CASH -> {
+                    cashRevenue += inv.totalAmount
+                    cashCount++
+                }
+                PaymentMethod.TRANSFER -> {
+                    transferRevenue += inv.totalAmount
+                    transferCount++
+                }
+                else -> Unit
+            }
+            if (inv.remainingAmount > 0.0) {
+                creditRevenue += inv.remainingAmount
+                creditCount++
+            }
+            if (inv.discount > 0.0) discountCount++
+        }
+        val totalExpenses = filteredExpenses.sumOf { it.amount }
+        val voidedCount = filteredInvoices.count { it.statusEnum() == InvoiceStatus.VOIDED }
+        val debtCustomersCount = customers.count { kotlin.math.abs(it.debtBalance) > 0.01 }
+        val lowStockCount = products.count { it.stockBirds <= it.lowStockBirds }
+        object {
+            val totalRevenue = totalRevenue
+            val wholesaleRevenue = wholesaleRevenue
+            val retailRevenue = retailRevenue
+            val cashRevenue = cashRevenue
+            val transferRevenue = transferRevenue
+            val creditRevenue = creditRevenue
+            val totalWeight = totalWeight
+            val grossProfit = grossProfit
+            val totalExpenses = totalExpenses
+            val netProfit = grossProfit - totalExpenses
+            val debtCustomersCount = debtCustomersCount
+            val creditCount = creditCount
+            val cashCount = cashCount
+            val transferCount = transferCount
+            val discountCount = discountCount
+            val wholesaleCount = wholesaleCount
+            val retailCount = retailCount
+            val purchasesCount = completedPurchases.size
+            val voidedCount = voidedCount
+            val lowStockCount = lowStockCount
+        }
+    }
+    val totalRevenue = reportMetrics.totalRevenue
+    val wholesaleRevenue = reportMetrics.wholesaleRevenue
+    val retailRevenue = reportMetrics.retailRevenue
+    val cashRevenue = reportMetrics.cashRevenue
+    val transferRevenue = reportMetrics.transferRevenue
+    val creditRevenue = reportMetrics.creditRevenue
+    val totalWeight = reportMetrics.totalWeight
+    val grossProfit = reportMetrics.grossProfit
+    val totalExpenses = reportMetrics.totalExpenses
+    val netProfit = reportMetrics.netProfit
 
-    val debtCustomersCount = customers.count { kotlin.math.abs(it.debtBalance) > 0.01 }
-    val creditCount = completedSales.count { it.remainingAmount > 0.0 }
-    val cashCount = completedSales.count { it.paymentEnum() == PaymentMethod.CASH }
-    val transferCount = completedSales.count { it.paymentEnum() == PaymentMethod.TRANSFER }
-    val discountCount = completedSales.count { it.discount > 0.0 }
-    val wholesaleCount = completedSales.count { it.saleTypeEnum() == SaleType.WHOLESALE }
-    val retailCount = completedSales.count { it.saleTypeEnum() == SaleType.RETAIL }
-    val purchasesCount = completedPurchases.size
-    val voidedCount = filteredInvoices.count { it.statusEnum() == InvoiceStatus.VOIDED }
-    val lowStockCount = products.count { it.stockBirds <= it.lowStockBirds }
+    val debtCustomersCount = reportMetrics.debtCustomersCount
+    val creditCount = reportMetrics.creditCount
+    val cashCount = reportMetrics.cashCount
+    val transferCount = reportMetrics.transferCount
+    val discountCount = reportMetrics.discountCount
+    val wholesaleCount = reportMetrics.wholesaleCount
+    val retailCount = reportMetrics.retailCount
+    val purchasesCount = reportMetrics.purchasesCount
+    val voidedCount = reportMetrics.voidedCount
+    val lowStockCount = reportMetrics.lowStockCount
 
     val primaryColor = MaterialTheme.colorScheme.primary
 

@@ -256,19 +256,35 @@ fun HomeScreen(
             .take(8)
     }
 
-    val totalSales = completedSales.sumOf { it.totalAmount }
-    val grossProfit = completedSales.sumOf { it.estimatedProfit() }
-    val totalExpenses = filteredExpenses.sumOf { it.amount }
-    val totalReceipts = filteredPayments
-        .filter { it.paymentKindEnum() == PaymentKind.COLLECTION }
-        .sumOf { it.amount }
+    val totalSales = remember(completedSales) { completedSales.sumOf { it.totalAmount } }
+    val grossProfit = remember(completedSales) { completedSales.sumOf { it.estimatedProfit() } }
+    val totalExpenses = remember(filteredExpenses) { filteredExpenses.sumOf { it.amount } }
+    val totalReceipts = remember(filteredPayments) {
+        filteredPayments
+            .filter { it.paymentKindEnum() == PaymentKind.COLLECTION }
+            .sumOf { it.amount }
+    }
     val netProfit = grossProfit - totalExpenses
     val marginPct = if (totalSales > 0.0) ((netProfit / totalSales) * 100.0).toInt().coerceIn(-999, 100) else 0
 
-    val totalReceivables = customers.sumOf { it.debtBalance.coerceAtLeast(0.0) }
-    val totalSupplierOwed = customers.sumOf { (-it.debtBalance).coerceAtLeast(0.0) }
-    val totalBirds = products.sumOf { it.stockBirds }
-    val lowStockCount = products.count { it.stockBirds <= it.lowStockBirds }
+    val (totalReceivables, totalSupplierOwed) = remember(customers) {
+        var rec = 0.0
+        var owed = 0.0
+        for (c in customers) {
+            if (c.debtBalance > 0.0) rec += c.debtBalance
+            else if (c.debtBalance < 0.0) owed += -c.debtBalance
+        }
+        rec to owed
+    }
+    val (totalBirds, lowStockCount) = remember(products) {
+        var birds = 0L
+        var low = 0
+        for (p in products) {
+            birds += p.stockBirds
+            if (p.stockBirds <= p.lowStockBirds) low++
+        }
+        birds to low
+    }
 
     val overdueReminders = remember(customers, invoices, payments, prefs.overdueGraceDays) {
         computeOverdueReminders(customers, invoices, payments, prefs.overdueGraceDays)
@@ -279,15 +295,17 @@ fun HomeScreen(
     val dueSoonOnly = remember(overdueReminders) {
         overdueReminders.filter { it.status == OverdueStatus.DUE_SOON }
     }
-    val overdueTotalAmount = overdueOnly.sumOf { it.customer.debtBalance }
+    val overdueTotalAmount = remember(overdueOnly) { overdueOnly.sumOf { it.customer.debtBalance } }
 
     val primaryColor = MaterialTheme.colorScheme.primary
-    val primaryDark = Color(
-        red = (primaryColor.red * 0.72f).coerceIn(0f, 1f),
-        green = (primaryColor.green * 0.72f).coerceIn(0f, 1f),
-        blue = (primaryColor.blue * 0.72f).coerceIn(0f, 1f),
-        alpha = 1f
-    )
+    val primaryDark = remember(primaryColor) {
+        Color(
+            red = (primaryColor.red * 0.72f).coerceIn(0f, 1f),
+            green = (primaryColor.green * 0.72f).coerceIn(0f, 1f),
+            blue = (primaryColor.blue * 0.72f).coerceIn(0f, 1f),
+            alpha = 1f
+        )
+    }
     val isDark = prefs.themeModeEnum() == AppThemeMode.DARK
 
     val hiddenIds = remember(prefs.homeHiddenTileIds) { parseHiddenTileIds(prefs.homeHiddenTileIds) }
@@ -322,6 +340,8 @@ fun HomeScreen(
         }
     }
 
+    val currentRunAction by androidx.compose.runtime.rememberUpdatedState(runAction)
+
     val defaultBuiltIns = remember(primaryColor) {
         listOf(
             Triple("pos", "فاتورة جديدة", primaryColor),
@@ -340,43 +360,49 @@ fun HomeScreen(
         )
     }
 
-    val builtInTiles = defaultBuiltIns
-        .filterNot { (id, _, _) -> id in hiddenIds }
-        .map { (id, defaultTitle, tint) ->
-            val opt = homeActionOptionFor(id)
-            QuickTile(
-                id = id,
-                title = customLabels[id] ?: defaultTitle,
-                icon = opt.icon,
-                tint = tint,
-                tag = "home_tile_$id",
-                isCustom = false,
-                actionKey = id,
-                colorHex = opt.defaultColorHex,
-                onClick = { runAction(id) }
-            )
-        }
-
-    val userCustomTiles = customShortcuts.map { cs ->
-        val opt = homeActionOptionFor(cs.actionKey)
-        QuickTile(
-            id = cs.id,
-            title = cs.title,
-            icon = opt.icon,
-            tint = Color(cs.colorHex),
-            tag = "home_tile_${cs.id}",
-            isCustom = true,
-            actionKey = cs.actionKey,
-            colorHex = cs.colorHex,
-            onClick = { runAction(cs.actionKey) }
-        )
+    val builtInTiles = remember(defaultBuiltIns, hiddenIds, customLabels) {
+        defaultBuiltIns
+            .filterNot { (id, _, _) -> id in hiddenIds }
+            .map { (id, defaultTitle, tint) ->
+                val opt = homeActionOptionFor(id)
+                QuickTile(
+                    id = id,
+                    title = customLabels[id] ?: defaultTitle,
+                    icon = opt.icon,
+                    tint = tint,
+                    tag = "home_tile_$id",
+                    isCustom = false,
+                    actionKey = id,
+                    colorHex = opt.defaultColorHex,
+                    onClick = { currentRunAction(id) }
+                )
+            }
     }
 
-    val quickTiles = builtInTiles + userCustomTiles
+    val userCustomTiles = remember(customShortcuts) {
+        customShortcuts.map { cs ->
+            val opt = homeActionOptionFor(cs.actionKey)
+            QuickTile(
+                id = cs.id,
+                title = cs.title,
+                icon = opt.icon,
+                tint = Color(cs.colorHex),
+                tag = "home_tile_${cs.id}",
+                isCustom = true,
+                actionKey = cs.actionKey,
+                colorHex = cs.colorHex,
+                onClick = { currentRunAction(cs.actionKey) }
+            )
+        }
+    }
 
-    val hiddenBuiltInOptions = defaultBuiltIns
-        .filter { (id, _, _) -> id in hiddenIds }
-        .map { (id, title, _) -> homeActionOptionFor(id).copy(defaultTitle = title) }
+    val quickTiles = remember(builtInTiles, userCustomTiles) { builtInTiles + userCustomTiles }
+
+    val hiddenBuiltInOptions = remember(defaultBuiltIns, hiddenIds) {
+        defaultBuiltIns
+            .filter { (id, _, _) -> id in hiddenIds }
+            .map { (id, title, _) -> homeActionOptionFor(id).copy(defaultTitle = title) }
+    }
 
     LazyColumn(
         modifier = modifier

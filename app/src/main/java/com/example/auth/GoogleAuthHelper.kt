@@ -163,13 +163,41 @@ fun attemptAutoSignIn(
     }
 }
 
+private fun getAppSigningSha1(context: Context): String? = runCatching {
+    val pm = context.packageManager
+    val sigBytes = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        val pkgInfo = pm.getPackageInfo(
+            context.packageName,
+            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        )
+        val signingInfo = pkgInfo.signingInfo ?: return@runCatching null
+        val certs = if (signingInfo.hasMultipleSigners()) {
+            signingInfo.apkContentsSigners
+        } else {
+            signingInfo.signingCertificateHistory
+        }
+        certs?.firstOrNull()?.toByteArray()
+    } else {
+        @Suppress("DEPRECATION")
+        val pkgInfo = pm.getPackageInfo(
+            context.packageName,
+            android.content.pm.PackageManager.GET_SIGNATURES
+        )
+        @Suppress("DEPRECATION")
+        pkgInfo.signatures?.firstOrNull()?.toByteArray()
+    } ?: return@runCatching null
+
+    val digest = java.security.MessageDigest.getInstance("SHA-1").digest(sigBytes)
+    digest.joinToString(":") { "%02X".format(it) }
+}.getOrNull()
+
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: (String?) -> Unit = {}
 ) {
     when (val initResult = ensureFirebaseInitializedWithDiagnostics(context)) {
         is FirebaseInitResult.Ready -> Unit
@@ -215,13 +243,23 @@ fun onGoogleSignInClicked(
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val sha1 = getAppSigningSha1(context)
+            val detail = buildString {
+                if (!e.message.isNullOrBlank()) append(e.message!!.take(120))
+                if (sha1 != null) {
+                    if (isNotEmpty()) append(" • ")
+                    append("SHA-1: $sha1")
+                }
+            }.takeIf { it.isNotBlank() }
+            onAuthCancelled(detail)
         } catch (e: NoCredentialException) {
             Log.w("Auth", "No Google credential available: ${e.message}", e)
-            onAuthError("لا يوجد حساب قوقل متاح على هذا الهاتف أو لم تتطابق شهادة توقيع التطبيق (SHA-1). تأكد من تحديث خدمات قوقل أو تابع بدون حساب.")
+            val sha1 = getAppSigningSha1(context)?.let { "\nSHA-1: $it" }.orEmpty()
+            onAuthError("لا يوجد حساب قوقل متاح على هذا الهاتف أو لم تتطابق شهادة توقيع التطبيق (SHA-1) مع Firebase.$sha1")
         } catch (e: GetCredentialException) {
             Log.e("Auth", "Credential Manager error (${e.type})", e)
-            onAuthError("تعذر إكمال تسجيل الدخول (${e.localizedMessage ?: e.type}). تأكد من تطابق توقيع النسخة (SHA-1) مع Firebase.")
+            val sha1 = getAppSigningSha1(context)?.let { "\nSHA-1: $it" }.orEmpty()
+            onAuthError("تعذر إكمال تسجيل الدخول (${e.localizedMessage ?: e.type}). تأكد من تطابق توقيع النسخة (SHA-1) مع Firebase.$sha1")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

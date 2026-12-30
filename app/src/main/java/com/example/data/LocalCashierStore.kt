@@ -2,10 +2,13 @@ package com.example.data
 
 import android.content.Context
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -24,6 +27,7 @@ class LocalCashierStore(private val context: Context) {
 
     private val file = File(context.applicationContext.filesDir, "local_cashier_data.json")
     private val mutex = Mutex()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _settings = MutableStateFlow(StoreSettings())
     val settings: StateFlow<StoreSettings> = _settings.asStateFlow()
@@ -47,7 +51,11 @@ class LocalCashierStore(private val context: Context) {
     val backupLogs: StateFlow<List<BackupLog>> = _backupLogs.asStateFlow()
 
     init {
-        loadFromDiskSync()
+        ioScope.launch {
+            mutex.withLock {
+                loadFromDiskSync()
+            }
+        }
     }
 
     private fun newId(): String = UUID.randomUUID().toString().replace("-", "").take(20)

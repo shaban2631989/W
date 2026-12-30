@@ -137,7 +137,7 @@ fun CustomersScreen(
         computeOverdueReminders(customers, invoices, payments, overdueGraceDays)
             .associateBy { it.customer.id }
     }
-    val overdueCount = overdueMap.values.count { it.status == OverdueStatus.OVERDUE }
+    val overdueCount = remember(overdueMap) { overdueMap.values.count { it.status == OverdueStatus.OVERDUE } }
     val filtered = remember(customers, filter, overdueMap) {
         when (filter) {
             CustomerFilter.ALL -> customers
@@ -149,9 +149,17 @@ fun CustomersScreen(
             CustomerFilter.SUPPLIER_DEBT -> customers.filter { it.debtBalance < -0.01 }
         }
     }
-    val totalToCollect = customers.filter { it.debtBalance > 0.0 }.sumOf { it.debtBalance }
-    val totalToPaySuppliers = customers.filter { it.debtBalance < 0.0 }.sumOf { -it.debtBalance }
-    val suppliersCount = customers.count { it.typeEnum() == CustomerType.SUPPLIER }
+    val (totalToCollect, totalToPaySuppliers, suppliersCount) = remember(customers) {
+        var collect = 0.0
+        var paySuppliers = 0.0
+        var suppliers = 0
+        for (c in customers) {
+            if (c.debtBalance > 0.0) collect += c.debtBalance
+            else if (c.debtBalance < 0.0) paySuppliers += -c.debtBalance
+            if (c.typeEnum() == CustomerType.SUPPLIER) suppliers++
+        }
+        Triple(collect, paySuppliers, suppliers)
+    }
 
     Column(
         modifier = modifier
