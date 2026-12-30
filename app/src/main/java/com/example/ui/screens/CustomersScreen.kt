@@ -119,6 +119,7 @@ fun CustomersScreen(
     invoices: List<Invoice>,
     payments: List<CustomerPayment>,
     overdueGraceDays: Int = 7,
+    overdueReminders: List<CustomerOverdueInfo>? = null,
     onSaveCustomer: (Customer, () -> Unit) -> Unit,
     onDeleteCustomer: (String) -> Unit,
     onRecordPartyPayment: (Customer, Double, PaymentMethod, PaymentKind, String, () -> Unit) -> Unit,
@@ -139,9 +140,11 @@ fun CustomersScreen(
     var viewingCustomer by remember { mutableStateOf<Customer?>(null) }
 
     val customers = (customersState as? UiState.Success)?.data ?: emptyList()
-    val overdueMap = remember(customers, invoices, payments, overdueGraceDays) {
+    val resolvedOverdueReminders = overdueReminders ?: remember(customers, invoices, payments, overdueGraceDays) {
         computeOverdueReminders(customers, invoices, payments, overdueGraceDays)
-            .associateBy { it.customer.id }
+    }
+    val overdueMap = remember(resolvedOverdueReminders) {
+        resolvedOverdueReminders.associateBy { it.customer.id }
     }
     val overdueCount = remember(overdueMap) { overdueMap.values.count { it.status == OverdueStatus.OVERDUE } }
     val filtered = remember(customers, filter, overdueMap, searchQuery) {

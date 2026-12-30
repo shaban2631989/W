@@ -26,14 +26,16 @@ data class CustomerOverdueInfo(
     val lastPaymentMs: Long
 )
 
-fun startOfDayMs(timeMs: Long): Long {
-    val cal = Calendar.getInstance().apply {
-        timeInMillis = timeMs
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }
+private val dueDateIsoFormat = ThreadLocal.withInitial { SimpleDateFormat("yyyy-MM-dd", Locale.US) }
+private val dueDateDisplayFormat = ThreadLocal.withInitial { SimpleDateFormat("yyyy/MM/dd", Locale.US) }
+private val dueDateArabicFormat = ThreadLocal.withInitial { SimpleDateFormat("EEEE dd/MM/yyyy", Locale("ar")) }
+
+fun startOfDayMs(timeMs: Long, cal: Calendar = Calendar.getInstance()): Long {
+    cal.timeInMillis = timeMs
+    cal.set(Calendar.HOUR_OF_DAY, 0)
+    cal.set(Calendar.MINUTE, 0)
+    cal.set(Calendar.SECOND, 0)
+    cal.set(Calendar.MILLISECOND, 0)
     return cal.timeInMillis
 }
 
@@ -49,29 +51,29 @@ fun addDaysFromTodayStartMs(days: Int): Long {
 }
 
 fun formatDueDateIso(timeMs: Long): String =
-    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(timeMs))
+    dueDateIsoFormat.get()!!.format(Date(timeMs))
 
 fun formatDueDateDisplay(timeMs: Long): String =
-    SimpleDateFormat("yyyy/MM/dd", Locale.US).format(Date(timeMs))
+    dueDateDisplayFormat.get()!!.format(Date(timeMs))
 
 fun formatDueDateArabic(timeMs: Long): String =
-    SimpleDateFormat("EEEE dd/MM/yyyy", Locale("ar")).format(Date(timeMs))
+    dueDateArabicFormat.get()!!.format(Date(timeMs))
 
-fun extractDueDateMs(notes: String): Long? {
+fun extractDueDateMs(notes: String, cal: Calendar = Calendar.getInstance()): Long? {
+    if (!notes.contains("موعد التحصيل")) return null
     val match = DUE_DATE_REGEX.find(notes) ?: return null
     val year = match.groupValues[1].toIntOrNull() ?: return null
     val month = (match.groupValues[2].toIntOrNull() ?: return null) - 1
     val day = match.groupValues[3].toIntOrNull() ?: return null
     return runCatching {
-        Calendar.getInstance().apply {
-            set(Calendar.YEAR, year)
-            set(Calendar.MONTH, month)
-            set(Calendar.DAY_OF_MONTH, day)
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
+        cal.set(Calendar.YEAR, year)
+        cal.set(Calendar.MONTH, month)
+        cal.set(Calendar.DAY_OF_MONTH, day)
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        cal.timeInMillis
     }.getOrNull()
 }
 
@@ -90,48 +92,79 @@ fun computeOverdueReminders(
     graceDays: Int,
     nowMs: Long = System.currentTimeMillis()
 ): List<CustomerOverdueInfo> {
-    val todayStart = startOfDayMs(nowMs)
+    val cal = Calendar.getInstance()
+    val todayStart = startOfDayMs(nowMs, cal)
     val safeGraceDays = graceDays.coerceIn(1, 365)
+    val graceMillis = TimeUnit.DAYS.toMillis(safeGraceDays.toLong())
 
-    val completedUnpaidByCust = invoices
-        .filter {
-            it.statusEnum() == InvoiceStatus.COMPLETED &&
-                it.invoiceKindEnum() == InvoiceKind.SALE &&
-                it.remainingAmount > 0.0 &&
-                it.customerId.isNotBlank()
+    val debtors = customers.filter { it.debtBalance > 0.0 }
+    if (debtors.isEmpty()) return emptyList()
+
+    val debtorIds = HashSet<String>(debtors.size * 2)
+    for (c in debtors) {
+        if (c.id.isNotBlank()) debtorIds.add(c.id)
+    }
+
+    val unpaidByCust = HashMap<String, MutableList<Invoice>>(debtorIds.size)
+    for (inv in invoices) {
+        if (inv.customerId.isNotBlank() &&
+            inv.customerId in debtorIds &&
+            inv.remainingAmount > 0.0 &&
+            inv.statusEnum() == InvoiceStatus.COMPLETED &&
+            inv.invoiceKindEnum() == InvoiceKind.SALE
+        ) {
+            unpaidByCust.getOrPut(inv.customerId) { mutableListOf() }.add(inv)
         }
-        .groupBy { it.customerId }
+    }
 
-    val lastPaymentByCust = payments
-        .filter { it.customerId.isNotBlank() }
-        .groupBy { it.customerId }
-        .mapValues { (_, list) -> list.maxOfOrNull { it.createdAt?.toDate()?.time ?: 0L } ?: 0L }
+    val lastPaymentByCust = HashMap<String, Long>(debtorIds.size)
+    for (p in payments) {
+        val cid = p.customerId
+        if (cid.isNotBlank() && cid in debtorIds) {
+            val ms = p.createdAt?.seconds?.times(1000L) ?: 0L
+            val prev = lastPaymentByCust[cid] ?: 0L
+            if (ms > prev) lastPaymentByCust[cid] = ms
+        }
+    }
 
-    return customers
-        .filter { it.debtBalance > 0.0 }
+    return debtors
         .map { cust ->
-            val unpaidInvs = completedUnpaidByCust[cust.id].orEmpty()
-            val explicitDates = unpaidInvs.mapNotNull { extractDueDateMs(it.notes) }
+            val unpaidInvs = unpaidByCust[cust.id]
             val lastPayMs = lastPaymentByCust[cust.id] ?: 0L
 
-            val (dueMs, hasExplicit) = when {
-                explicitDates.isNotEmpty() -> explicitDates.min() to true
-                unpaidInvs.isNotEmpty() -> {
-                    val oldestInvMs = unpaidInvs.minOf { it.createdAt?.toDate()?.time ?: todayStart }
+            var minExplicitDue = Long.MAX_VALUE
+            var oldestInvMs = Long.MAX_VALUE
+            if (!unpaidInvs.isNullOrEmpty()) {
+                for (inv in unpaidInvs) {
+                    val explicit = extractDueDateMs(inv.notes, cal)
+                    if (explicit != null && explicit < minExplicitDue) {
+                        minExplicitDue = explicit
+                    }
+                    val invMs = inv.createdAt?.seconds?.times(1000L) ?: todayStart
+                    if (invMs < oldestInvMs) {
+                        oldestInvMs = invMs
+                    }
+                }
+            }
+
+            val hasExplicit = minExplicitDue != Long.MAX_VALUE
+            val dueMs = when {
+                hasExplicit -> minExplicitDue
+                !unpaidInvs.isNullOrEmpty() -> {
                     val baseMs = if (lastPayMs > oldestInvMs) lastPayMs else oldestInvMs
-                    (startOfDayMs(baseMs) + TimeUnit.DAYS.toMillis(safeGraceDays.toLong())) to false
+                    startOfDayMs(baseMs, cal) + graceMillis
                 }
                 else -> {
                     val refMs = when {
                         lastPayMs > 0L -> lastPayMs
-                        cust.createdAt != null -> cust.createdAt.toDate().time
+                        cust.createdAt != null -> cust.createdAt.seconds * 1000L
                         else -> todayStart
                     }
-                    (startOfDayMs(refMs) + TimeUnit.DAYS.toMillis(safeGraceDays.toLong())) to false
+                    startOfDayMs(refMs, cal) + graceMillis
                 }
             }
 
-            val diffDays = TimeUnit.MILLISECONDS.toDays(startOfDayMs(dueMs) - todayStart).toInt()
+            val diffDays = TimeUnit.MILLISECONDS.toDays(startOfDayMs(dueMs, cal) - todayStart).toInt()
             val status = when {
                 diffDays < 0 -> OverdueStatus.OVERDUE
                 diffDays <= 2 -> OverdueStatus.DUE_SOON

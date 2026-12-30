@@ -168,6 +168,7 @@ fun HomeScreen(
     invoices: List<Invoice>,
     expenses: List<Expense>,
     payments: List<CustomerPayment>,
+    overdueReminders: List<CustomerOverdueInfo>? = null,
     onOpenPos: () -> Unit,
     onOpenInventory: () -> Unit,
     onOpenCustomers: () -> Unit,
@@ -316,16 +317,18 @@ fun HomeScreen(
         birds to low
     }
 
-    val overdueReminders = remember(customers, invoices, payments, prefs.overdueGraceDays) {
+    val resolvedOverdueReminders = overdueReminders ?: remember(customers, invoices, payments, prefs.overdueGraceDays) {
         computeOverdueReminders(customers, invoices, payments, prefs.overdueGraceDays)
     }
-    val overdueOnly = remember(overdueReminders) {
-        overdueReminders.filter { it.status == OverdueStatus.OVERDUE }
+    val overdueOnly = remember(resolvedOverdueReminders) {
+        resolvedOverdueReminders.filter { it.status == OverdueStatus.OVERDUE }
     }
-    val dueSoonOnly = remember(overdueReminders) {
-        overdueReminders.filter { it.status == OverdueStatus.DUE_SOON }
+    val dueSoonOnly = remember(resolvedOverdueReminders) {
+        resolvedOverdueReminders.filter { it.status == OverdueStatus.DUE_SOON }
     }
     val overdueTotalAmount = remember(overdueOnly) { overdueOnly.sumOf { it.customer.debtBalance } }
+    val customerById = remember(customers) { customers.associateBy { it.id } }
+    val customerByName = remember(customers) { customers.associateBy { it.name.trim() } }
 
     val primaryColor = MaterialTheme.colorScheme.primary
     val primaryDark = remember(primaryColor) {
@@ -1259,8 +1262,8 @@ fun HomeScreen(
                             when (row) {
                                 is HomeVoucherRow.Receipt -> {
                                     val p = row.payment
-                                    val resolvedCustomer = customers.firstOrNull { it.id == p.customerId }
-                                        ?: customers.firstOrNull { it.name.trim() == p.customerName.trim() }
+                                    val resolvedCustomer = customerById[p.customerId]
+                                        ?: customerByName[p.customerName.trim()]
                                         ?: Customer(id = p.customerId, name = p.customerName)
                                     Row(
                                         modifier = Modifier
@@ -1567,7 +1570,7 @@ fun HomeScreen(
 
     if (showOverdueSheet) {
         OverdueRemindersSheet(
-            reminders = overdueReminders,
+            reminders = resolvedOverdueReminders,
             currency = store.currency,
             onCollect = { cust ->
                 showOverdueSheet = false

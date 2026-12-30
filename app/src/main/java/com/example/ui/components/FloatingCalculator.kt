@@ -315,12 +315,13 @@ fun FloatingCalculatorCard(
     }
 }
 
+private val calcSymbols = DecimalFormatSymbols(Locale.US)
+private val calcDecimalFormat = ThreadLocal.withInitial { DecimalFormat("#,##0.######", calcSymbols) }
+
 private fun formatCalcNumber(value: Double): String {
     if (value.isNaN() || value.isInfinite()) return "٠"
     val clean = if (kotlin.math.abs(value) < 1e-12) 0.0 else value
-    val symbols = DecimalFormatSymbols(Locale.US)
-    val df = DecimalFormat("#,##0.######", symbols)
-    return df.format(clean)
+    return calcDecimalFormat.get()!!.format(clean)
 }
 
 private fun evaluateCalcExpression(raw: String): Result<Double> = runCatching {

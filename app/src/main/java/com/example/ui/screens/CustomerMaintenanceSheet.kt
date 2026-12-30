@@ -78,16 +78,19 @@ data class DuplicateCustomerGroup(
     val customers: List<Customer>
 )
 
+private val TASHKEEL_REGEX = Regex("[\\u064B-\\u065F\\u0670]")
+private val WHITESPACE_REGEX = Regex("\\s+")
+
 private fun normalizeArabicName(input: String): String {
     return input.trim()
         .lowercase()
-        .replace(Regex("[\\u064B-\\u065F\\u0670]"), "") // remove tashkeel
+        .replace(TASHKEEL_REGEX, "") // remove tashkeel
         .replace('أ', 'ا')
         .replace('إ', 'ا')
         .replace('آ', 'ا')
         .replace('ة', 'ه')
         .replace('ى', 'ي')
-        .replace(Regex("\\s+"), " ")
+        .replace(WHITESPACE_REGEX, " ")
 }
 
 private fun normalizePhoneKey(phone: String): String {

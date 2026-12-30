@@ -8,18 +8,32 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToLong
 
+private val ARABIC_DIGITS = charArrayOf('٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩')
+private val SEARCH_SPLIT_REGEX = Regex("\\s+")
 private val westernSymbols = DecimalFormatSymbols(Locale.US)
 private val moneyFormat = ThreadLocal.withInitial { DecimalFormat("#,##0.##", westernSymbols) }
 private val weightFormat = ThreadLocal.withInitial { DecimalFormat("#,##0.###", westernSymbols) }
 private val intFormat = ThreadLocal.withInitial { DecimalFormat("#,##0", westernSymbols) }
 private val inputNumberFormat = ThreadLocal.withInitial { DecimalFormat("0.###", westernSymbols) }
 private val dateTimeFormat = ThreadLocal.withInitial { SimpleDateFormat("yyyy/MM/dd • hh:mm a", Locale("ar")) }
+private val summaryDateTimeFormat = ThreadLocal.withInitial { SimpleDateFormat("yyyy/MM/dd hh:mm a", Locale("ar")) }
 private val timeShortFormat = ThreadLocal.withInitial { SimpleDateFormat("MM/dd hh:mm a", Locale("ar")) }
 private val fileStampFormat = ThreadLocal.withInitial { SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US) }
 
 fun normalizeDigitsToAscii(input: String): String {
+    var needsNormalization = false
+    for (i in 0 until input.length) {
+        val ch = input[i]
+        if (ch in '٠'..'٩' || ch in '۰'..'۹' || ch == '٫' || ch == '٬' || ch == ',') {
+            needsNormalization = true
+            break
+        }
+    }
+    if (!needsNormalization) return input
+
     val sb = StringBuilder(input.length)
-    for (ch in input) {
+    for (i in 0 until input.length) {
+        val ch = input[i]
         when (ch) {
             in '٠'..'٩' -> sb.append(('0' + (ch - '٠')))
             in '۰'..'۹' -> sb.append(('0' + (ch - '۰')))
@@ -46,23 +60,41 @@ fun formatInputNumber(value: Double): String =
 fun matchesSearch(query: String, vararg fields: String): Boolean {
     val normalizedQuery = normalizeDigitsToAscii(query).trim()
     if (normalizedQuery.isEmpty()) return true
-    val tokens = normalizedQuery.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (!normalizedQuery.any { it.isWhitespace() }) {
+        for (field in fields) {
+            if (field.isNotEmpty() && normalizeDigitsToAscii(field).contains(normalizedQuery, ignoreCase = true)) {
+                return true
+            }
+        }
+        return false
+    }
+    val tokens = normalizedQuery.split(SEARCH_SPLIT_REGEX).filter { it.isNotEmpty() }
     if (tokens.isEmpty()) return true
-    val normalizedFields = fields.map { normalizeDigitsToAscii(it) }
+    val normalizedFields = Array(fields.size) { idx -> normalizeDigitsToAscii(fields[idx]) }
     return tokens.all { token ->
         normalizedFields.any { field -> field.contains(token, ignoreCase = true) }
     }
 }
 
 fun localizeNumber(input: Any?): String {
-    val str = input?.toString() ?: ""
-    val arabicDigits = charArrayOf('٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩')
+    val str = input?.toString() ?: return ""
+    var firstDigitIdx = -1
+    for (i in 0 until str.length) {
+        if (str[i] in '0'..'9') {
+            firstDigitIdx = i
+            break
+        }
+    }
+    if (firstDigitIdx < 0) return str
+
     val sb = StringBuilder(str.length)
-    for (element in str) {
-        if (element in '0'..'9') {
-            sb.append(arabicDigits[element - '0'])
+    if (firstDigitIdx > 0) sb.append(str, 0, firstDigitIdx)
+    for (i in firstDigitIdx until str.length) {
+        val ch = str[i]
+        if (ch in '0'..'9') {
+            sb.append(ARABIC_DIGITS[ch - '0'])
         } else {
-            sb.append(element)
+            sb.append(ch)
         }
     }
     return sb.toString()
@@ -206,7 +238,7 @@ fun buildFullSummaryText(
     return buildString {
         appendLine("🛡️ *نسخة احتياطية شاملة — ${store.storeName}*")
         appendLine("⚡ الحدث: $triggerEvent")
-        appendLine("🕒 ${localizeNumber(SimpleDateFormat("yyyy/MM/dd hh:mm a", Locale("ar")).format(Date()))}")
+        appendLine("🕒 ${localizeNumber(summaryDateTimeFormat.get()!!.format(Date()))}")
         appendLine("━━━━━━━━━━━━━━━━")
         appendLine("📦 عدد الأصناف: ${localizeNumber(productsCount)}")
         appendLine("👥 التجار والعملاء والموردون: ${localizeNumber(customersCount)}")

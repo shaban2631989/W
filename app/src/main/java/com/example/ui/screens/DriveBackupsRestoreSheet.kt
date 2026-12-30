@@ -298,7 +298,7 @@ fun DriveBackupsRestoreSheet(
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
                             OutlinedButton(
-                                onClick = { manualJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                                onClick = { manualJsonLauncher.launch(arrayOf("*/*")) },
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -306,7 +306,7 @@ fun DriveBackupsRestoreSheet(
                             ) {
                                 Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("اختيار ملف نسخة يدوياً من درايف")
+                                Text("اختيار ملف نسخة يدوياً (أي صيغة)")
                             }
                         }
                     }
@@ -329,7 +329,7 @@ fun DriveBackupsRestoreSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             OutlinedButton(
-                                onClick = { manualJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                                onClick = { manualJsonLauncher.launch(arrayOf("*/*")) },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -337,7 +337,7 @@ fun DriveBackupsRestoreSheet(
                             ) {
                                 Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("أو اختيار ملف JSON واحد مباشرةً")
+                                Text("أو اختيار ملف نسخة مباشرةً (Excel/PDF/JSON/CSV/ZIP)")
                             }
                         }
                     }
@@ -354,12 +354,12 @@ fun DriveBackupsRestoreSheet(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "لا توجد ملفات استعادة (JSON) في هذا المجلد حتى الآن. تأكد من أن هذا هو نفس مجلد النسخ الاحتياطي، أو نفّذ عملية نسخ احتياطي الآن لحفظ ملف JSON في قوقل درايف.",
+                                text = "لا توجد ملفات استعادة (Excel أو PDF أو JSON أو CSV أو ZIP أو XML) في هذا المجلد حتى الآن. تأكد من أن هذا هو نفس مجلد النسخ الاحتياطي، أو نفّذ عملية نسخ احتياطي الآن.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             OutlinedButton(
-                                onClick = { manualJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                                onClick = { manualJsonLauncher.launch(arrayOf("*/*")) },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()

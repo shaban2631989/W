@@ -44,10 +44,13 @@ import com.example.data.buildCustomerStatementText
 import com.example.data.buildFullSummaryText
 import com.example.data.buildInvoiceReceiptText
 import com.example.data.buildPaymentReminderWhatsappMessage
+import com.example.data.computeOverdueReminders
 import com.example.data.formatFileStamp
 import com.example.data.friendlyFirestoreMessage
+import com.example.ui.screens.findDuplicateCustomerGroups
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,9 +64,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -171,6 +178,31 @@ class CashierViewModel(
     val backupPrefs: StateFlow<BackupPreferences> = backupSettingsStore.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), BackupPreferences())
 
+    val overdueRemindersState: StateFlow<List<CustomerOverdueInfo>> = combine(
+        customersState,
+        invoicesState,
+        paymentsState,
+        backupPrefs.map { it.overdueGraceDays }.distinctUntilChanged()
+    ) { custUi, invUi, payUi, graceDays ->
+        val custs = (custUi as? UiState.Success)?.data ?: return@combine emptyList()
+        val invs = (invUi as? UiState.Success)?.data ?: emptyList()
+        val pays = (payUi as? UiState.Success)?.data ?: emptyList()
+        computeOverdueReminders(custs, invs, pays, graceDays)
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val duplicateCustomerGroupsCountState: StateFlow<Int> = customersState
+        .map { custUi ->
+            val custs = (custUi as? UiState.Success)?.data ?: return@map 0
+            findDuplicateCustomerGroups(custs).size
+        }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0)
+
+    private val backupMutex = Mutex()
     private val _localBackups = MutableStateFlow<List<LocalBackupEntry>>(emptyList())
     val localBackups: StateFlow<List<LocalBackupEntry>> = _localBackups.asStateFlow()
 
@@ -453,10 +485,8 @@ class CashierViewModel(
                 val label = if (invoiceKind == InvoiceKind.PURCHASE) "فاتورة شراء" else "فاتورة بيع"
                 val offlineSuffix = if (!isLocalMode && !networkSyncMonitor.isOnline.value) " (ستُزامن تلقائياً عند الاتصال)" else ""
                 emitMsg("تم حفظ $label $invNo وجاري النسخ المحلي التلقائي$offlineSuffix")
-                val receiptText = buildInvoiceReceiptText(savedInvoice, currentStore())
                 triggerAutoBackup(
                     triggerEvent = "$label $invNo",
-                    messageOverride = receiptText,
                     extraInvoice = savedInvoice
                 )
                 val shouldOpenWa = invoiceKind == InvoiceKind.SALE &&
@@ -1025,7 +1055,7 @@ class CashierViewModel(
         triggerEvent: String
     ): BackupChannelResult {
         val stamp = formatFileStamp()
-        val json = buildCurrentJson(triggerEvent)
+        val json = buildCurrentJsonAsync(triggerEvent)
         val jsonFile = runCatching { backupManager.writeLocalBackupFile("cashier_backup_$stamp.json", json) }.getOrNull()
         val pdfFile = runCatching {
             pdfExportManager.generateFullBackupPdf(
@@ -1035,7 +1065,8 @@ class CashierViewModel(
                 invoices = currentInvoices(),
                 expenses = currentExpenses(),
                 payments = currentPayments(),
-                triggerEvent = triggerEvent
+                triggerEvent = triggerEvent,
+                embeddedBackupJson = json
             )
         }.getOrNull()
         val excelFile = runCatching {
@@ -1046,7 +1077,8 @@ class CashierViewModel(
                 invoices = currentInvoices(),
                 expenses = currentExpenses(),
                 payments = currentPayments(),
-                triggerEvent = triggerEvent
+                triggerEvent = triggerEvent,
+                embeddedBackupJson = json
             )
         }.getOrNull()
         val files = listOfNotNull(jsonFile, pdfFile, excelFile)
@@ -1123,11 +1155,11 @@ class CashierViewModel(
                 if (token.isNullOrBlank()) {
                     Result.failure(IllegalStateException("يرجى إعادة ربط حساب قوقل درايف لتنزيل النسخة."))
                 } else {
-                    backupManager.downloadDriveAccountFile(token, fileId)
+                    backupManager.downloadDriveAccountBackup(token, fileId, entry.name)
                 }
             } else {
                 val uri = Uri.parse(entry.uriString)
-                backupManager.readTextFromUri(uri)
+                backupManager.readBackupPayloadFromUri(uri)
             }
             readRes.onSuccess { content ->
                 val restoreRes = repository?.restoreFromBackupJson(content, effectiveWorkspaceUid)
@@ -1170,7 +1202,7 @@ class CashierViewModel(
             val prefs = backupSettingsStore.getCurrent()
             val stamp = formatFileStamp()
             val trigger = "نسخ محلي فوري"
-            val json = buildCurrentJson(trigger)
+            val json = buildCurrentJsonAsync(trigger)
             val extras = mutableListOf<File>()
             if (prefs.localIncludePdfExcel) {
                 runCatching {
@@ -1182,7 +1214,8 @@ class CashierViewModel(
                         expenses = currentExpenses(),
                         payments = currentPayments(),
                         triggerEvent = trigger,
-                        fileName = "cashier_backup_$stamp.pdf"
+                        fileName = "cashier_backup_$stamp.pdf",
+                        embeddedBackupJson = json
                     )
                 }.getOrNull()?.let { extras.add(it) }
                 runCatching {
@@ -1194,7 +1227,8 @@ class CashierViewModel(
                         expenses = currentExpenses(),
                         payments = currentPayments(),
                         triggerEvent = trigger,
-                        fileName = "cashier_backup_$stamp.xlsx"
+                        fileName = "cashier_backup_$stamp.xlsx",
+                        embeddedBackupJson = json
                     )
                 }.getOrNull()?.let { extras.add(it) }
             }
@@ -1218,14 +1252,22 @@ class CashierViewModel(
     }
 
     fun restoreFromLocalBackup(entry: LocalBackupEntry) {
-        val jsonPath = entry.jsonFilePath
-        if (jsonPath.isNullOrBlank()) {
+        val candidatePath = entry.jsonFilePath?.takeIf { File(it).exists() }
+            ?: entry.excelFilePath?.takeIf { File(it).exists() }
+            ?: entry.pdfFilePath?.takeIf { File(it).exists() }
+        if (candidatePath.isNullOrBlank()) {
             emitMsg("ملف الاستعادة غير موجود في هذه النسخة.", true)
             return
         }
         viewModelScope.launch {
             _isBusy.value = true
-            val readRes = runCatching { File(jsonPath).readText(Charsets.UTF_8) }
+            val candidateFile = File(candidatePath)
+            val readRes = runCatching {
+                backupManager.parseBackupBytes(
+                    bytes = candidateFile.readBytes(),
+                    fileNameHint = candidateFile.name
+                ).getOrThrow()
+            }
             readRes.onSuccess { content ->
                 val restoreRes = repository?.restoreFromBackupJson(content, effectiveWorkspaceUid)
                     ?: checkNotNull(localStore).restoreFromBackupJson(content)
@@ -1389,16 +1431,19 @@ class CashierViewModel(
     fun exportManualBackupToUri(uri: Uri) {
         viewModelScope.launch {
             _isBackingUp.value = true
-            val json = buildCurrentJson("نسخ يدوي JSON للاستعادة")
-            val res = backupManager.saveTextToDocumentUri(uri, json)
-            _isBackingUp.value = false
-            res.onSuccess {
-                backupSettingsStore.markLastBackup(BackupChannel.GDRIVE, System.currentTimeMillis())
-                logBackup(BackupChannel.GDRIVE, BackupStatus.SUCCESS, "نسخ يدوي JSON", "تم تصدير ملف الاستعادة بنجاح")
-                emitMsg("تم تصدير ملف الاستعادة JSON بنجاح.")
-            }.onFailure { err ->
-                logBackup(BackupChannel.GDRIVE, BackupStatus.FAILED, "نسخ يدوي JSON", "فشل التصدير", err.message.orEmpty())
-                emitMsg("فشل التصدير: ${err.message}", true)
+            try {
+                val json = buildCurrentJsonAsync("نسخ يدوي JSON للاستعادة")
+                val res = backupManager.saveTextToDocumentUri(uri, json)
+                res.onSuccess {
+                    backupSettingsStore.markLastBackup(BackupChannel.GDRIVE, System.currentTimeMillis())
+                    logBackup(BackupChannel.GDRIVE, BackupStatus.SUCCESS, "نسخ يدوي JSON", "تم تصدير ملف الاستعادة بنجاح")
+                    emitMsg("تم تصدير ملف الاستعادة JSON بنجاح.")
+                }.onFailure { err ->
+                    logBackup(BackupChannel.GDRIVE, BackupStatus.FAILED, "نسخ يدوي JSON", "فشل التصدير", err.message.orEmpty())
+                    emitMsg("فشل التصدير: ${err.message}", true)
+                }
+            } finally {
+                _isBackingUp.value = false
             }
         }
     }
@@ -1406,26 +1451,40 @@ class CashierViewModel(
     fun exportManualPdfToUri(uri: Uri) {
         viewModelScope.launch {
             _isBackingUp.value = true
-            val res = runCatching {
-                val pdfFile = pdfExportManager.generateFullBackupPdf(
-                    store = currentStore(),
-                    products = currentProducts(),
-                    customers = currentCustomers(),
-                    invoices = currentInvoices(),
-                    expenses = currentExpenses(),
-                    payments = currentPayments(),
-                    triggerEvent = "نسخة احتياطية يدوية PDF"
-                )
-                backupManager.saveFileToDocumentUri(uri, pdfFile).getOrThrow()
-            }
-            _isBackingUp.value = false
-            res.onSuccess {
-                backupSettingsStore.markLastBackup(BackupChannel.GDRIVE, System.currentTimeMillis())
-                logBackup(BackupChannel.GDRIVE, BackupStatus.SUCCESS, "تصدير PDF", "تم تصدير النسخة الاحتياطية PDF بنجاح")
-                emitMsg("تم حفظ ملف النسخة الاحتياطية PDF بنجاح.")
-            }.onFailure { err ->
-                logBackup(BackupChannel.GDRIVE, BackupStatus.FAILED, "تصدير PDF", "فشل تصدير PDF", err.message.orEmpty())
-                emitMsg("فشل تصدير PDF: ${err.message}", true)
+            try {
+                val store = currentStore()
+                val products = currentProducts()
+                val customers = currentCustomers()
+                val invoices = currentInvoices()
+                val expenses = currentExpenses()
+                val payments = currentPayments()
+                val res = runCatching {
+                    val trigger = "نسخة احتياطية يدوية PDF"
+                    val json = withContext(Dispatchers.Default) {
+                        backupManager.buildBackupJson(store, products, customers, invoices, expenses, payments, trigger)
+                    }
+                    val pdfFile = pdfExportManager.generateFullBackupPdf(
+                        store = store,
+                        products = products,
+                        customers = customers,
+                        invoices = invoices,
+                        expenses = expenses,
+                        payments = payments,
+                        triggerEvent = trigger,
+                        embeddedBackupJson = json
+                    )
+                    backupManager.saveFileToDocumentUri(uri, pdfFile).getOrThrow()
+                }
+                res.onSuccess {
+                    backupSettingsStore.markLastBackup(BackupChannel.GDRIVE, System.currentTimeMillis())
+                    logBackup(BackupChannel.GDRIVE, BackupStatus.SUCCESS, "تصدير PDF", "تم تصدير النسخة الاحتياطية PDF بنجاح")
+                    emitMsg("تم حفظ ملف النسخة الاحتياطية PDF بنجاح.")
+                }.onFailure { err ->
+                    logBackup(BackupChannel.GDRIVE, BackupStatus.FAILED, "تصدير PDF", "فشل تصدير PDF", err.message.orEmpty())
+                    emitMsg("فشل تصدير PDF: ${err.message}", true)
+                }
+            } finally {
+                _isBackingUp.value = false
             }
         }
     }
@@ -1433,26 +1492,40 @@ class CashierViewModel(
     fun exportManualExcelToUri(uri: Uri) {
         viewModelScope.launch {
             _isBackingUp.value = true
-            val res = runCatching {
-                val xlsxFile = excelExportManager.generateFullBackupExcel(
-                    store = currentStore(),
-                    products = currentProducts(),
-                    customers = currentCustomers(),
-                    invoices = currentInvoices(),
-                    expenses = currentExpenses(),
-                    payments = currentPayments(),
-                    triggerEvent = "نسخة احتياطية يدوية Excel"
-                )
-                backupManager.saveFileToDocumentUri(uri, xlsxFile).getOrThrow()
-            }
-            _isBackingUp.value = false
-            res.onSuccess {
-                backupSettingsStore.markLastBackup(BackupChannel.GDRIVE, System.currentTimeMillis())
-                logBackup(BackupChannel.GDRIVE, BackupStatus.SUCCESS, "تصدير Excel", "تم تصدير النسخة الاحتياطية Excel (.xlsx) بنجاح")
-                emitMsg("تم حفظ ملف النسخة الاحتياطية Excel (.xlsx) بنجاح.")
-            }.onFailure { err ->
-                logBackup(BackupChannel.GDRIVE, BackupStatus.FAILED, "تصدير Excel", "فشل تصدير Excel", err.message.orEmpty())
-                emitMsg("فشل تصدير Excel: ${err.message}", true)
+            try {
+                val store = currentStore()
+                val products = currentProducts()
+                val customers = currentCustomers()
+                val invoices = currentInvoices()
+                val expenses = currentExpenses()
+                val payments = currentPayments()
+                val res = runCatching {
+                    val trigger = "نسخة احتياطية يدوية Excel"
+                    val json = withContext(Dispatchers.Default) {
+                        backupManager.buildBackupJson(store, products, customers, invoices, expenses, payments, trigger)
+                    }
+                    val xlsxFile = excelExportManager.generateFullBackupExcel(
+                        store = store,
+                        products = products,
+                        customers = customers,
+                        invoices = invoices,
+                        expenses = expenses,
+                        payments = payments,
+                        triggerEvent = trigger,
+                        embeddedBackupJson = json
+                    )
+                    backupManager.saveFileToDocumentUri(uri, xlsxFile).getOrThrow()
+                }
+                res.onSuccess {
+                    backupSettingsStore.markLastBackup(BackupChannel.GDRIVE, System.currentTimeMillis())
+                    logBackup(BackupChannel.GDRIVE, BackupStatus.SUCCESS, "تصدير Excel", "تم تصدير النسخة الاحتياطية Excel (.xlsx) بنجاح")
+                    emitMsg("تم حفظ ملف النسخة الاحتياطية Excel (.xlsx) بنجاح.")
+                }.onFailure { err ->
+                    logBackup(BackupChannel.GDRIVE, BackupStatus.FAILED, "تصدير Excel", "فشل تصدير Excel", err.message.orEmpty())
+                    emitMsg("فشل تصدير Excel: ${err.message}", true)
+                }
+            } finally {
+                _isBackingUp.value = false
             }
         }
     }
@@ -1460,7 +1533,7 @@ class CashierViewModel(
     fun restoreFromUri(uri: Uri) {
         viewModelScope.launch {
             _isBusy.value = true
-            val readRes = backupManager.readTextFromUri(uri)
+            val readRes = backupManager.readBackupPayloadFromUri(uri)
             readRes.onSuccess { content ->
                 val restoreRes = repository?.restoreFromBackupJson(content, effectiveWorkspaceUid)
                     ?: checkNotNull(localStore).restoreFromBackupJson(content)
@@ -1522,11 +1595,15 @@ class CashierViewModel(
     fun shareInvoiceOnWhatsapp(invoice: Invoice) {
         viewModelScope.launch {
             _isBackingUp.value = true
+            val store = currentStore()
+            val customers = currentCustomers()
             val prefs = backupSettingsStore.getCurrent()
-            val text = buildInvoiceReceiptText(invoice, currentStore())
-            val pdfFile = runCatching { pdfExportManager.generateInvoicePdf(invoice, currentStore()) }.getOrNull()
+            val text = withContext(Dispatchers.Default) {
+                buildInvoiceReceiptText(invoice, store)
+            }
+            val pdfFile = runCatching { pdfExportManager.generateInvoicePdf(invoice, store) }.getOrNull()
             _isBackingUp.value = false
-            val customerPhone = currentCustomers().firstOrNull { it.id == invoice.customerId }?.phone.orEmpty()
+            val customerPhone = customers.firstOrNull { it.id == invoice.customerId }?.phone.orEmpty()
             val targetPhone = customerPhone.ifBlank { prefs.whatsappBackupPhone }
             val ok = backupManager.launchWhatsappShare(targetPhone, text, pdfFile)
             if (ok) {
@@ -1546,62 +1623,78 @@ class CashierViewModel(
     fun shareFullBackupOnWhatsapp(format: BackupFileFormat = BackupFileFormat.BOTH) {
         viewModelScope.launch {
             _isBackingUp.value = true
-            val prefs = backupSettingsStore.getCurrent()
-            val stamp = formatFileStamp()
-            val summary = buildFullSummaryText(
-                store = currentStore(),
-                productsCount = currentProducts().size,
-                customersCount = currentCustomers().size,
-                invoices = currentInvoices(),
-                expenses = currentExpenses(),
-                triggerEvent = "نسخة احتياطية PDF / Excel عبر واتساب"
-            )
-            val files = mutableListOf<File>()
-            if (format == BackupFileFormat.PDF || format == BackupFileFormat.BOTH) {
-                runCatching {
-                    pdfExportManager.generateFullBackupPdf(
-                        store = currentStore(),
-                        products = currentProducts(),
-                        customers = currentCustomers(),
-                        invoices = currentInvoices(),
-                        expenses = currentExpenses(),
-                        payments = currentPayments(),
-                        triggerEvent = "نسخة احتياطية عبر واتساب",
-                        fileName = "cashier_backup_$stamp.pdf"
+            try {
+                val prefs = backupSettingsStore.getCurrent()
+                val stamp = formatFileStamp()
+                val store = currentStore()
+                val products = currentProducts()
+                val customers = currentCustomers()
+                val invoices = currentInvoices()
+                val expenses = currentExpenses()
+                val payments = currentPayments()
+                val trigger = "نسخة احتياطية عبر واتساب"
+                val (summary, embeddedJson) = withContext(Dispatchers.Default) {
+                    val sum = buildFullSummaryText(
+                        store = store,
+                        productsCount = products.size,
+                        customersCount = customers.size,
+                        invoices = invoices,
+                        expenses = expenses,
+                        triggerEvent = "نسخة احتياطية PDF / Excel عبر واتساب"
                     )
-                }.getOrNull()?.let { files.add(it) }
-            }
-            if (format == BackupFileFormat.EXCEL || format == BackupFileFormat.BOTH) {
-                runCatching {
-                    excelExportManager.generateFullBackupExcel(
-                        store = currentStore(),
-                        products = currentProducts(),
-                        customers = currentCustomers(),
-                        invoices = currentInvoices(),
-                        expenses = currentExpenses(),
-                        payments = currentPayments(),
-                        triggerEvent = "نسخة احتياطية عبر واتساب",
-                        fileName = "cashier_backup_$stamp.xlsx"
-                    )
-                }.getOrNull()?.let { files.add(it) }
-            }
-            _isBackingUp.value = false
-            val ok = backupManager.launchWhatsappShareMultiple(prefs.whatsappBackupPhone, summary, files)
-            if (ok) {
-                backupSettingsStore.markLastBackup(BackupChannel.WHATSAPP, System.currentTimeMillis())
-                val label = when (format) {
-                    BackupFileFormat.PDF -> "ملف PDF"
-                    BackupFileFormat.EXCEL -> "ملف Excel (.xlsx)"
-                    BackupFileFormat.BOTH -> "ملفي PDF و Excel (.xlsx)"
+                    val json = backupManager.buildBackupJson(store, products, customers, invoices, expenses, payments, trigger)
+                    sum to json
                 }
-                logBackup(
-                    BackupChannel.WHATSAPP,
-                    BackupStatus.TRIGGERED,
-                    "نسخ واتساب",
-                    "تم تجهيز $label ومشاركته عبر واتساب"
-                )
-            } else {
-                emitMsg("تعذر فتح واتساب.", true)
+                val files = mutableListOf<File>()
+                if (format == BackupFileFormat.PDF || format == BackupFileFormat.BOTH) {
+                    runCatching {
+                        pdfExportManager.generateFullBackupPdf(
+                            store = store,
+                            products = products,
+                            customers = customers,
+                            invoices = invoices,
+                            expenses = expenses,
+                            payments = payments,
+                            triggerEvent = trigger,
+                            fileName = "cashier_backup_$stamp.pdf",
+                            embeddedBackupJson = embeddedJson
+                        )
+                    }.getOrNull()?.let { files.add(it) }
+                }
+                if (format == BackupFileFormat.EXCEL || format == BackupFileFormat.BOTH) {
+                    runCatching {
+                        excelExportManager.generateFullBackupExcel(
+                            store = store,
+                            products = products,
+                            customers = customers,
+                            invoices = invoices,
+                            expenses = expenses,
+                            payments = payments,
+                            triggerEvent = trigger,
+                            fileName = "cashier_backup_$stamp.xlsx",
+                            embeddedBackupJson = embeddedJson
+                        )
+                    }.getOrNull()?.let { files.add(it) }
+                }
+                val ok = backupManager.launchWhatsappShareMultiple(prefs.whatsappBackupPhone, summary, files)
+                if (ok) {
+                    backupSettingsStore.markLastBackup(BackupChannel.WHATSAPP, System.currentTimeMillis())
+                    val label = when (format) {
+                        BackupFileFormat.PDF -> "ملف PDF"
+                        BackupFileFormat.EXCEL -> "ملف Excel (.xlsx)"
+                        BackupFileFormat.BOTH -> "ملفي PDF و Excel (.xlsx)"
+                    }
+                    logBackup(
+                        BackupChannel.WHATSAPP,
+                        BackupStatus.TRIGGERED,
+                        "نسخ واتساب",
+                        "تم تجهيز $label ومشاركته عبر واتساب"
+                    )
+                } else {
+                    emitMsg("تعذر فتح واتساب.", true)
+                }
+            } finally {
+                _isBackingUp.value = false
             }
         }
     }
@@ -1779,39 +1872,50 @@ class CashierViewModel(
                 return@launch
             }
             _isBackingUp.value = true
-            val text = buildInvoiceReceiptText(invoice, currentStore())
-            val pdfFile = runCatching { pdfExportManager.generateInvoicePdf(invoice, currentStore()) }.getOrNull()
-            val res = if (pdfFile != null) {
-                backupManager.sendTelegramDocument(prefs.telegramBotToken, prefs.telegramChatId, pdfFile, text)
-            } else {
-                backupManager.sendTelegramMessage(prefs.telegramBotToken, prefs.telegramChatId, text)
-            }
-            _isBackingUp.value = false
-            res.onSuccess {
-                logBackup(BackupChannel.TELEGRAM, BackupStatus.SUCCESS, "إرسال فاتورة PDF", "فاتورة ${invoice.invoiceNumber}")
-                emitMsg("تم إرسال الفاتورة PDF إلى تيليجرام بنجاح.")
-            }.onFailure { err ->
-                logBackup(BackupChannel.TELEGRAM, BackupStatus.FAILED, "إرسال فاتورة PDF", "فشل الإرسال", err.message.orEmpty())
-                emitMsg("فشل الإرسال: ${err.message}", true)
+            try {
+                val store = currentStore()
+                val text = withContext(Dispatchers.Default) { buildInvoiceReceiptText(invoice, store) }
+                val pdfFile = runCatching { pdfExportManager.generateInvoicePdf(invoice, store) }.getOrNull()
+                val res = if (pdfFile != null) {
+                    backupManager.sendTelegramDocument(prefs.telegramBotToken, prefs.telegramChatId, pdfFile, text)
+                } else {
+                    backupManager.sendTelegramMessage(prefs.telegramBotToken, prefs.telegramChatId, text)
+                }
+                res.onSuccess {
+                    logBackup(BackupChannel.TELEGRAM, BackupStatus.SUCCESS, "إرسال فاتورة PDF", "فاتورة ${invoice.invoiceNumber}")
+                    emitMsg("تم إرسال الفاتورة PDF إلى تيليجرام بنجاح.")
+                }.onFailure { err ->
+                    logBackup(BackupChannel.TELEGRAM, BackupStatus.FAILED, "إرسال فاتورة PDF", "فشل الإرسال", err.message.orEmpty())
+                    emitMsg("فشل الإرسال: ${err.message}", true)
+                }
+            } finally {
+                _isBackingUp.value = false
             }
         }
     }
 
-    private fun buildCurrentJson(triggerEvent: String, extraInvoice: Invoice? = null): String {
+    private suspend fun buildCurrentJsonAsync(triggerEvent: String, extraInvoice: Invoice? = null): String {
+        val store = currentStore()
+        val products = currentProducts()
+        val customers = currentCustomers()
         val invoices = currentInvoices().let { list ->
             if (extraInvoice != null && list.none { it.id == extraInvoice.id }) {
                 listOf(extraInvoice) + list
             } else list
         }
-        return backupManager.buildBackupJson(
-            store = currentStore(),
-            products = currentProducts(),
-            customers = currentCustomers(),
-            invoices = invoices,
-            expenses = currentExpenses(),
-            payments = currentPayments(),
-            triggerEvent = triggerEvent
-        )
+        val expenses = currentExpenses()
+        val payments = currentPayments()
+        return withContext(Dispatchers.Default) {
+            backupManager.buildBackupJson(
+                store = store,
+                products = products,
+                customers = customers,
+                invoices = invoices,
+                expenses = expenses,
+                payments = payments,
+                triggerEvent = triggerEvent
+            )
+        }
     }
 
     private fun triggerAutoBackup(
@@ -1821,69 +1925,94 @@ class CashierViewModel(
         forceAll: Boolean = false
     ) {
         viewModelScope.launch {
-            _isBackingUp.value = true
-            val prefs = backupSettingsStore.getCurrent()
-            val stamp = formatFileStamp()
-            val invoicesSnapshot = currentInvoices().let { list ->
-                if (extraInvoice != null && list.none { it.id == extraInvoice.id }) {
-                    listOf(extraInvoice) + list
-                } else list
-            }
-            val summaryText = messageOverride ?: buildFullSummaryText(
-                store = currentStore(),
-                productsCount = currentProducts().size,
-                customersCount = currentCustomers().size,
-                invoices = invoicesSnapshot,
-                expenses = currentExpenses(),
-                triggerEvent = triggerEvent
-            )
+            backupMutex.withLock {
+                _isBackingUp.value = true
+                try {
+                    val prefs = backupSettingsStore.getCurrent()
+                    val stamp = formatFileStamp()
+                    val store = currentStore()
+                    val products = currentProducts()
+                    val customers = currentCustomers()
+                    val expenses = currentExpenses()
+                    val payments = currentPayments()
+                    val invoicesSnapshot = currentInvoices().let { list ->
+                        if (extraInvoice != null && list.none { it.id == extraInvoice.id }) {
+                            listOf(extraInvoice) + list
+                        } else list
+                    }
 
-            // 1. Generate PDF / Excel files as configured
-            val generateFiles = prefs.localIncludePdfExcel ||
-                prefs.driveAutoEnabled ||
-                (prefs.telegramAutoEnabled && prefs.telegramSendDocument) ||
-                forceAll
+                    // 1. Serialize JSON & summary off the main thread
+                    val (summaryText, json) = withContext(Dispatchers.Default) {
+                        val sum = messageOverride ?: if (extraInvoice != null) {
+                            buildInvoiceReceiptText(extraInvoice, store)
+                        } else {
+                            buildFullSummaryText(
+                                store = store,
+                                productsCount = products.size,
+                                customersCount = customers.size,
+                                invoices = invoicesSnapshot,
+                                expenses = expenses,
+                                triggerEvent = triggerEvent
+                            )
+                        }
+                        val payloadJson = backupManager.buildBackupJson(
+                            store = store,
+                            products = products,
+                            customers = customers,
+                            invoices = invoicesSnapshot,
+                            expenses = expenses,
+                            payments = payments,
+                            triggerEvent = triggerEvent
+                        )
+                        sum to payloadJson
+                    }
 
-            val pdfBackupFile = if (generateFiles) {
-                runCatching {
-                    pdfExportManager.generateFullBackupPdf(
-                        store = currentStore(),
-                        products = currentProducts(),
-                        customers = currentCustomers(),
-                        invoices = invoicesSnapshot,
-                        expenses = currentExpenses(),
-                        payments = currentPayments(),
-                        triggerEvent = triggerEvent,
-                        fileName = "cashier_backup_$stamp.pdf"
-                    )
-                }.getOrNull()
-            } else null
+                    val generateFiles = prefs.localIncludePdfExcel ||
+                        prefs.driveAutoEnabled ||
+                        (prefs.telegramAutoEnabled && prefs.telegramSendDocument) ||
+                        forceAll
 
-            val excelBackupFile = if (generateFiles) {
-                runCatching {
-                    excelExportManager.generateFullBackupExcel(
-                        store = currentStore(),
-                        products = currentProducts(),
-                        customers = currentCustomers(),
-                        invoices = invoicesSnapshot,
-                        expenses = currentExpenses(),
-                        payments = currentPayments(),
-                        triggerEvent = triggerEvent,
-                        fileName = "cashier_backup_$stamp.xlsx"
-                    )
-                }.getOrNull()
-            } else null
+                    val jsonFile = runCatching {
+                        backupManager.writeLocalBackupFile("cashier_restore_$stamp.json", json)
+                    }.getOrNull()
 
-            val receiptPdfFile = if (extraInvoice != null) {
-                runCatching {
-                    pdfExportManager.generateInvoicePdf(extraInvoice, currentStore())
-                }.getOrNull()
-            } else null
+                    val pdfBackupFile = if (generateFiles) {
+                        runCatching {
+                            pdfExportManager.generateFullBackupPdf(
+                                store = store,
+                                products = products,
+                                customers = customers,
+                                invoices = invoicesSnapshot,
+                                expenses = expenses,
+                                payments = payments,
+                                triggerEvent = triggerEvent,
+                                fileName = "cashier_backup_$stamp.pdf",
+                                embeddedBackupJson = json
+                            )
+                        }.getOrNull()
+                    } else null
 
-            val json = buildCurrentJson(triggerEvent, extraInvoice)
-            val jsonFile = runCatching {
-                backupManager.writeLocalBackupFile("cashier_restore_$stamp.json", json)
-            }.getOrNull()
+                    val excelBackupFile = if (generateFiles) {
+                        runCatching {
+                            excelExportManager.generateFullBackupExcel(
+                                store = store,
+                                products = products,
+                                customers = customers,
+                                invoices = invoicesSnapshot,
+                                expenses = expenses,
+                                payments = payments,
+                                triggerEvent = triggerEvent,
+                                fileName = "cashier_backup_$stamp.xlsx",
+                                embeddedBackupJson = json
+                            )
+                        }.getOrNull()
+                    } else null
+
+                    val receiptPdfFile = if (extraInvoice != null) {
+                        runCatching {
+                            pdfExportManager.generateInvoicePdf(extraInvoice, store)
+                        }.getOrNull()
+                    } else null
 
             val driveFiles = buildList {
                 jsonFile?.let { add(it) }
@@ -2050,8 +2179,10 @@ class CashierViewModel(
                     }
                 }
             }
-
-            _isBackingUp.value = false
+                } finally {
+                    _isBackingUp.value = false
+                }
+            }
         }
     }
 

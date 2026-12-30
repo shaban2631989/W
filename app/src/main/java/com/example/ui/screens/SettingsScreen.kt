@@ -1019,11 +1019,13 @@ fun SettingsScreen(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SettingsActionRow(
-                    title = "استعادة بيانات من ملف JSON",
-                    subtitle = "استيراد أصناف وعملاء وإعدادات من نسخة سابقة",
+                    title = "استعادة بيانات من أي صيغة",
+                    subtitle = "يدعم: Excel (.xlsx) • PDF • JSON • CSV • XML • ZIP",
                     icon = Icons.Rounded.FileUpload,
                     iconTint = TelegramBlue,
-                    onClick = { restoreJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                    onClick = {
+                        restoreJsonLauncher.launch(arrayOf("*/*"))
+                    },
                     testTag = "settings_restore_json_row"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -195,6 +196,10 @@ class BackupManager(private val context: Context) {
         "pdf" -> "application/pdf"
         "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         "json" -> "application/json"
+        "csv" -> "text/csv"
+        "tsv" -> "text/tab-separated-values"
+        "xml" -> "application/xml"
+        "zip" -> "application/zip"
         "txt" -> "text/plain"
         else -> "application/octet-stream"
     }
@@ -235,6 +240,34 @@ class BackupManager(private val context: Context) {
                 ?: return@withContext Result.failure(IllegalStateException("تعذر قراءة الملف المحدد"))
             val text = input.bufferedReader(Charsets.UTF_8).use { it.readText() }
             Result.success(text)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun parseBackupBytes(bytes: ByteArray, fileNameHint: String = ""): Result<String> =
+        UniversalBackupImporter.parseToBackupJson(bytes, fileNameHint)
+
+    private fun resolveDisplayNameFromUri(uri: Uri): String {
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) c.getString(idx) else null
+                } else null
+            }
+        }.getOrNull().orEmpty().ifBlank { uri.lastPathSegment.orEmpty() }
+    }
+
+    suspend fun readBackupPayloadFromUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val fileNameHint = resolveDisplayNameFromUri(uri)
+            val input = context.contentResolver.openInputStream(uri)
+                ?: return@withContext Result.failure(IllegalStateException("تعذر قراءة الملف المحدد"))
+            val bytes = input.use { it.readBytes() }
+            parseBackupBytes(bytes, fileNameHint)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -427,11 +460,44 @@ class BackupManager(private val context: Context) {
     ): Result<List<DriveBackupEntry>> =
         GoogleDriveApiHelper.listBackupJsonFiles(accessToken, folderId, limit)
 
+    suspend fun downloadDriveAccountBackup(
+        accessToken: String,
+        fileId: String,
+        fileNameHint: String = ""
+    ): Result<String> {
+        val bytesRes = GoogleDriveApiHelper.downloadDriveFileBytes(accessToken, fileId)
+        return bytesRes.fold(
+            onSuccess = { bytes -> parseBackupBytes(bytes, fileNameHint) },
+            onFailure = { Result.failure(it) }
+        )
+    }
+
     suspend fun downloadDriveAccountFile(
         accessToken: String,
         fileId: String
     ): Result<String> =
-        GoogleDriveApiHelper.downloadDriveFileText(accessToken, fileId)
+        downloadDriveAccountBackup(accessToken, fileId, "")
+
+    private fun isSupportedDriveFile(name: String, mime: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        if (ext in setOf("json", "xlsx", "pdf", "csv", "tsv", "zip", "xml")) return true
+        return mime.equals("application/json", ignoreCase = true) ||
+            mime.equals("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ignoreCase = true) ||
+            mime.equals("application/pdf", ignoreCase = true) ||
+            mime.equals("text/csv", ignoreCase = true) ||
+            mime.equals("application/zip", ignoreCase = true)
+    }
+
+    private fun driveFormatPriority(name: String): Int =
+        when (name.substringAfterLast('.', "").lowercase(Locale.US)) {
+            "json" -> 0
+            "xlsx" -> 1
+            "pdf" -> 2
+            "zip" -> 3
+            "xml" -> 4
+            "csv", "tsv" -> 5
+            else -> 6
+        }
 
     suspend fun listDriveBackupsFromTreeUri(
         treeUriString: String,
@@ -464,9 +530,7 @@ class BackupManager(private val context: Context) {
                     val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
                     if (docId.isBlank() || name.isBlank()) continue
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
-                    val isJson = name.endsWith(".json", ignoreCase = true) ||
-                        mime.equals("application/json", ignoreCase = true)
-                    if (!isJson) continue
+                    if (!isSupportedDriveFile(name, mime)) continue
                     val rawModified = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
                     val parsedStamp = extractStampKey(name)
                     val fallbackMs = runCatching {
@@ -492,6 +556,9 @@ class BackupManager(private val context: Context) {
             )
 
             val sorted = results
+                .groupBy { extractStampKey(it.name) }
+                .values
+                .mapNotNull { group -> group.minByOrNull { driveFormatPriority(it.name) } }
                 .sortedWith(
                     compareByDescending<DriveBackupEntry> { it.lastModifiedMillis }
                         .thenByDescending { it.name }

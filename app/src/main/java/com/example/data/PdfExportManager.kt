@@ -23,6 +23,8 @@ import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -395,17 +397,29 @@ class PdfExportManager(private val context: Context) {
         pb.y += boxH + 10f
     }
 
-    private fun savePdf(pdf: PdfDocument, fileName: String): File {
+    private fun savePdf(
+        pdf: PdfDocument,
+        fileName: String,
+        embeddedBackupJson: String? = null
+    ): File {
         val dir = File(context.cacheDir, "backups")
         if (!dir.exists()) dir.mkdirs()
         // Keep cache tidy (max 25 files)
         dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(24)?.forEach { it.delete() }
         val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val file = File(dir, safeName)
-        FileOutputStream(file).use { out ->
-            pdf.writeTo(out)
+        if (embeddedBackupJson.isNullOrBlank()) {
+            FileOutputStream(file).use { out ->
+                pdf.writeTo(out)
+            }
+            pdf.close()
+        } else {
+            val rawOut = ByteArrayOutputStream()
+            pdf.writeTo(rawOut)
+            pdf.close()
+            val finalBytes = appendIncrementalBackupObject(rawOut.toByteArray(), embeddedBackupJson)
+            file.writeBytes(finalBytes)
         }
-        pdf.close()
         return file
     }
 
@@ -924,7 +938,8 @@ class PdfExportManager(private val context: Context) {
         expenses: List<Expense>,
         payments: List<CustomerPayment>,
         triggerEvent: String,
-        fileName: String = "cashier_backup_${formatFileStamp()}.pdf"
+        fileName: String = "cashier_backup_${formatFileStamp()}.pdf",
+        embeddedBackupJson: String? = null
     ): File = withContext(Dispatchers.IO) {
         val completedSales = invoices.filter {
             it.statusEnum() == InvoiceStatus.COMPLETED && it.invoiceKindEnum() == InvoiceKind.SALE
@@ -1050,7 +1065,7 @@ class PdfExportManager(private val context: Context) {
         )
 
         pb.finishCurrent()
-        savePdf(pdf, fileName)
+        savePdf(pdf, fileName, embeddedBackupJson)
     }
 
     /** Send any generated PDF file straight to Android's native Print / Save-as-PDF dialog */
@@ -1114,6 +1129,118 @@ class PdfExportManager(private val context: Context) {
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    companion object {
+        private const val PDF_BACKUP_MARKER = "CASHIER_BACKUP_V1:"
+
+        internal fun appendIncrementalBackupObject(pdfBytes: ByteArray, backupJson: String): ByteArray {
+            val tailLen = minOf(pdfBytes.size, 4096)
+            val tailText = String(pdfBytes, pdfBytes.size - tailLen, tailLen, Charsets.ISO_8859_1)
+
+            val startXrefMatch = Regex("startxref\\s+(\\d+)\\s+%%EOF").findAll(tailText).lastOrNull()
+                ?: return pdfBytes
+            val prevXrefOffset = startXrefMatch.groupValues[1].toLongOrNull() ?: return pdfBytes
+
+            val sizeMatch = Regex("/Size\\s+(\\d+)").findAll(tailText).lastOrNull()
+                ?: return pdfBytes
+            val prevSize = sizeMatch.groupValues[1].toIntOrNull()?.takeIf { it > 1 } ?: return pdfBytes
+
+            val rootMatch = Regex("/Root\\s+(\\d+\\s+\\d+\\s+R)").findAll(tailText).lastOrNull()
+                ?: return pdfBytes
+            val rootRef = rootMatch.groupValues[1]
+
+            val payloadBytes = (PDF_BACKUP_MARKER + backupJson).toByteArray(Charsets.UTF_8)
+            val objOffset = pdfBytes.size
+
+            val out = ByteArrayOutputStream(pdfBytes.size + payloadBytes.size + 256)
+            out.write(pdfBytes)
+            if (pdfBytes.isNotEmpty() && pdfBytes.last() != '\n'.code.toByte()) {
+                out.write('\n'.code)
+            }
+
+            val objStart = out.size()
+            val objHeader = "$prevSize 0 obj\n<< /Type /EmbeddedFile /Subtype /application#2Fjson /Length ${payloadBytes.size} >>\nstream\n"
+            out.write(objHeader.toByteArray(Charsets.ISO_8859_1))
+            out.write(payloadBytes)
+            out.write("\nendstream\nendobj\n".toByteArray(Charsets.ISO_8859_1))
+
+            val xrefOffset = out.size()
+            val offsetPadded = objStart.toString().padStart(10, '0')
+            val trailer = buildString {
+                append("xref\n")
+                append("0 1\n")
+                append("0000000000 65535 f \n")
+                append("$prevSize 1\n")
+                append("$offsetPadded 00000 n \n")
+                append("trailer\n")
+                append("<< /Size ${prevSize + 1} /Root $rootRef /Prev $prevXrefOffset >>\n")
+                append("startxref\n")
+                append("$xrefOffset\n")
+                append("%%EOF\n")
+            }
+            out.write(trailer.toByteArray(Charsets.ISO_8859_1))
+            val result = out.toByteArray()
+            return if (objOffset >= 0) result else pdfBytes
+        }
+
+        fun isPdfHeader(bytes: ByteArray): Boolean =
+            bytes.size >= 4 &&
+                bytes[0] == '%'.code.toByte() &&
+                bytes[1] == 'P'.code.toByte() &&
+                bytes[2] == 'D'.code.toByte() &&
+                bytes[3] == 'F'.code.toByte()
+
+        fun parseBackupPdfToJson(bytes: ByteArray): Result<String> = runCatching {
+            if (!isPdfHeader(bytes)) {
+                throw IllegalArgumentException("الملف المحدد ليس ملف PDF صالحاً.")
+            }
+            val markerBytes = PDF_BACKUP_MARKER.toByteArray(Charsets.UTF_8)
+            val markerIdx = indexOfSubarray(bytes, markerBytes)
+            if (markerIdx < 0) {
+                throw IllegalArgumentException(
+                    "ملف PDF هذا للطباعة والعرض فقط ولا يحتوي على بيانات استعادة. صدّر نسخة PDF جديدة من التطبيق أو اختر ملف Excel / JSON."
+                )
+            }
+            val jsonStart = markerIdx + markerBytes.size
+            val endStreamMarkers = listOf(
+                "\nendstream".toByteArray(Charsets.ISO_8859_1),
+                "\r\nendstream".toByteArray(Charsets.ISO_8859_1),
+                "endstream".toByteArray(Charsets.ISO_8859_1)
+            )
+            var jsonEnd = -1
+            for (endMarker in endStreamMarkers) {
+                val found = indexOfSubarray(bytes, endMarker, jsonStart)
+                if (found > jsonStart) {
+                    jsonEnd = found
+                    break
+                }
+            }
+            if (jsonEnd <= jsonStart) {
+                throw IllegalArgumentException("تعذر قراءة بيانات النسخة الاحتياطية من ملف PDF.")
+            }
+            val jsonText = String(bytes, jsonStart, jsonEnd - jsonStart, Charsets.UTF_8).trim()
+            JSONObject(jsonText) // validate JSON structure
+            jsonText
+        }
+
+        private fun indexOfSubarray(haystack: ByteArray, needle: ByteArray, fromIndex: Int = 0): Int {
+            if (needle.isEmpty() || haystack.size < needle.size) return -1
+            val limit = haystack.size - needle.size
+            var i = fromIndex.coerceAtLeast(0)
+            while (i <= limit) {
+                var matched = true
+                for (j in needle.indices) {
+                    if (haystack[i + j] != needle[j]) {
+                        matched = false
+                        break
+                    }
+                }
+                if (matched) return i
+                i++
+            }
+            return -1
         }
     }
 }

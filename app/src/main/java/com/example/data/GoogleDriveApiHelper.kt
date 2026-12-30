@@ -234,10 +234,11 @@ object GoogleDriveApiHelper {
     ): Result<List<DriveBackupEntry>> = withContext(Dispatchers.IO) {
         try {
             val safeLimit = limit.coerceIn(1, 50)
-            val query = "'$folderId' in parents and trashed=false and mimeType='application/json'"
+            val fetchSize = (safeLimit * 3).coerceAtMost(100)
+            val query = "'$folderId' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'"
             val encodedQuery = URLEncoder.encode(query, "UTF-8")
-            val fields = URLEncoder.encode("files(id,name,modifiedTime,size)", "UTF-8")
-            val url = "https://www.googleapis.com/drive/v3/files?q=$encodedQuery&orderBy=modifiedTime%20desc&pageSize=$safeLimit&fields=$fields"
+            val fields = URLEncoder.encode("files(id,name,mimeType,modifiedTime,size)", "UTF-8")
+            val url = "https://www.googleapis.com/drive/v3/files?q=$encodedQuery&orderBy=modifiedTime%20desc&pageSize=$fetchSize&fields=$fields"
 
             val req = Request.Builder()
                 .url(url)
@@ -251,16 +252,18 @@ object GoogleDriveApiHelper {
                     return@withContext Result.failure(IllegalStateException(friendlyDriveHttpError(resp.code, bodyStr)))
                 }
                 val arr = JSONObject(bodyStr).optJSONArray("files") ?: JSONArray()
-                val entries = mutableListOf<DriveBackupEntry>()
+                val rawEntries = mutableListOf<DriveBackupEntry>()
                 for (i in 0 until arr.length()) {
                     val obj = arr.getJSONObject(i)
                     val id = obj.optString("id")
                     val name = obj.optString("name")
+                    val mime = obj.optString("mimeType")
                     if (id.isBlank() || name.isBlank()) continue
+                    if (!isSupportedBackupFile(name, mime)) continue
                     val modIso = obj.optString("modifiedTime")
                     val modMs = parseIsoTime(modIso)
                     val size = obj.optString("size").toLongOrNull() ?: obj.optLong("size", 0L)
-                    entries.add(
+                    rawEntries.add(
                         DriveBackupEntry(
                             documentId = id,
                             name = name,
@@ -270,7 +273,43 @@ object GoogleDriveApiHelper {
                         )
                     )
                 }
-                Result.success(entries)
+
+                // Group snapshots by timestamp stamp so JSON/PDF/Excel for the same snapshot don't clutter the list
+                val deduped = rawEntries
+                    .groupBy { extractStampOrBase(it.name) }
+                    .values
+                    .mapNotNull { group -> group.minByOrNull { formatPriority(it.name) } }
+                    .sortedByDescending { it.lastModifiedMillis }
+                    .take(safeLimit)
+
+                Result.success(deduped)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(friendlyDriveNetworkError(e)))
+        }
+    }
+
+    suspend fun downloadDriveFileBytes(
+        accessToken: String,
+        fileId: String
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        try {
+            val url = "https://www.googleapis.com/drive/v3/files/$fileId?alt=media"
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+
+            httpClient.newCall(req).execute().use { resp ->
+                val bodyBytes = resp.body?.bytes() ?: ByteArray(0)
+                if (!resp.isSuccessful) {
+                    val errText = String(bodyBytes, Charsets.UTF_8)
+                    return@withContext Result.failure(IllegalStateException(friendlyDriveHttpError(resp.code, errText)))
+                }
+                Result.success(bodyBytes)
             }
         } catch (e: CancellationException) {
             throw e
@@ -282,27 +321,31 @@ object GoogleDriveApiHelper {
     suspend fun downloadDriveFileText(
         accessToken: String,
         fileId: String
-    ): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            val url = "https://www.googleapis.com/drive/v3/files/$fileId?alt=media"
-            val req = Request.Builder()
-                .url(url)
-                .header("Authorization", "Bearer $accessToken")
-                .get()
-                .build()
+    ): Result<String> = downloadDriveFileBytes(accessToken, fileId).map { String(it, Charsets.UTF_8) }
 
-            httpClient.newCall(req).execute().use { resp ->
-                val bodyStr = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return@withContext Result.failure(IllegalStateException(friendlyDriveHttpError(resp.code, bodyStr)))
-                }
-                Result.success(bodyStr)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(IllegalStateException(friendlyDriveNetworkError(e)))
-        }
+    private fun isSupportedBackupFile(name: String, mime: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        if (ext in setOf("json", "xlsx", "pdf", "csv", "tsv", "zip", "xml")) return true
+        return mime.equals("application/json", true) ||
+            mime.equals("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", true) ||
+            mime.equals("application/pdf", true) ||
+            mime.equals("text/csv", true) ||
+            mime.equals("application/zip", true)
+    }
+
+    private fun formatPriority(name: String): Int = when (name.substringAfterLast('.', "").lowercase(Locale.US)) {
+        "json" -> 0
+        "xlsx" -> 1
+        "pdf" -> 2
+        "zip" -> 3
+        "xml" -> 4
+        "csv", "tsv" -> 5
+        else -> 6
+    }
+
+    private fun extractStampOrBase(name: String): String {
+        val match = Regex("(\\d{8}_\\d{6})").find(name)
+        return match?.value ?: name
     }
 
     private fun parseIsoTime(iso: String): Long {

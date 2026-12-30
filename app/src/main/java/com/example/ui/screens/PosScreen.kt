@@ -682,9 +682,17 @@ fun PosScreen(
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            val totalMoney = cartItems.sumOf { it.lineTotal }
-            val totalKg = cartItems.sumOf { it.netWeightKg }
-            val totalBirds = cartItems.sumOf { it.birdCount }
+            val (totalMoney, totalKg, totalBirds) = remember(cartItems) {
+                var money = 0.0
+                var kg = 0.0
+                var birds = 0L
+                for (item in cartItems) {
+                    money += item.lineTotal
+                    kg += item.netWeightKg
+                    birds += item.birdCount
+                }
+                Triple(money, kg, birds)
+            }
             val cartBarColor = when {
                 invoiceKind == InvoiceKind.PURCHASE -> SupplierTeal
                 saleType == SaleType.WHOLESALE -> AmberWholesale

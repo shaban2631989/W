@@ -1108,14 +1108,20 @@ class LocalCashierStore(private val context: Context) {
                     updatedAt = now
                 )
             }
+            val prodList = _products.value.toMutableList()
             root.optJSONArray("products")?.let { arr ->
-                val list = _products.value.toMutableList()
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    val id = o.optString("id").ifBlank { newId() }
+                    val rawId = o.optString("id").trim()
+                    val cleanName = o.optString("name", "صنف").trim().take(80)
+                    val existingIdx = when {
+                        rawId.isNotBlank() -> prodList.indexOfFirst { it.id == rawId }
+                        else -> prodList.indexOfFirst { it.name.trim().equals(cleanName, ignoreCase = true) }
+                    }
+                    val id = if (existingIdx >= 0) prodList[existingIdx].id else rawId.ifBlank { newId() }
                     val prod = PoultryProduct(
                         id = id,
-                        name = o.optString("name", "صنف").take(80),
+                        name = cleanName,
                         category = PoultryCategory.fromRaw(o.optString("category")).name,
                         retailPricePerKg = roundMoney(o.optDouble("retailPricePerKg", 0.0).coerceAtLeast(0.0)),
                         wholesalePricePerKg = roundMoney(o.optDouble("wholesalePricePerKg", 0.0).coerceAtLeast(0.0)),
@@ -1124,36 +1130,192 @@ class LocalCashierStore(private val context: Context) {
                         stockKg = roundWeight(o.optDouble("stockKg", 0.0).coerceAtLeast(0.0)),
                         lowStockBirds = o.optLong("lowStockBirds", 10L).coerceAtLeast(0L),
                         notes = o.optString("notes", "").take(200),
-                        createdAt = now,
+                        createdAt = if (existingIdx >= 0) prodList[existingIdx].createdAt ?: now else now,
                         updatedAt = now
                     )
-                    val idx = list.indexOfFirst { it.id == id }
-                    if (idx >= 0) list[idx] = prod else list.add(prod)
+                    if (existingIdx >= 0) prodList[existingIdx] = prod else prodList.add(prod)
                     count++
                 }
-                _products.value = list.sortedBy { it.name }
+                _products.value = prodList.sortedBy { it.name }
             }
+            val custList = _customers.value.toMutableList()
             root.optJSONArray("customers")?.let { arr ->
-                val list = _customers.value.toMutableList()
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    val id = o.optString("id").ifBlank { newId() }
+                    val rawId = o.optString("id").trim()
+                    val cleanName = o.optString("name", "عميل").trim().take(80)
+                    val existingIdx = when {
+                        rawId.isNotBlank() -> custList.indexOfFirst { it.id == rawId }
+                        else -> custList.indexOfFirst { it.name.trim().equals(cleanName, ignoreCase = true) }
+                    }
+                    val id = if (existingIdx >= 0) custList[existingIdx].id else rawId.ifBlank { newId() }
                     val cust = Customer(
                         id = id,
-                        name = o.optString("name", "عميل").take(80),
+                        name = cleanName,
                         phone = o.optString("phone", "").take(30),
                         customerType = CustomerType.fromRaw(o.optString("customerType")).name,
                         debtBalance = roundMoney(o.optDouble("debtBalance", 0.0).coerceIn(-100_000_000.0, 100_000_000.0)),
                         totalPurchases = roundMoney(o.optDouble("totalPurchases", 0.0).coerceAtLeast(0.0)),
                         notes = o.optString("notes", "").take(300),
-                        createdAt = now,
+                        createdAt = if (existingIdx >= 0) custList[existingIdx].createdAt ?: now else now,
                         updatedAt = now
                     )
-                    val idx = list.indexOfFirst { it.id == id }
-                    if (idx >= 0) list[idx] = cust else list.add(cust)
+                    if (existingIdx >= 0) custList[existingIdx] = cust else custList.add(cust)
                     count++
                 }
-                _customers.value = list.sortedByDescending { it.debtBalance }
+                _customers.value = custList.sortedByDescending { it.debtBalance }
+            }
+            root.optJSONArray("invoices")?.let { arr ->
+                val invList = _invoices.value.toMutableList()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val rawId = o.optString("id").trim()
+                    val invNum = o.optString("invoiceNumber").trim().take(40)
+                    if (invNum.isBlank()) continue
+                    val itemsArr = o.optJSONArray("items") ?: JSONArray()
+                    val items = mutableListOf<InvoiceLineItem>()
+                    for (j in 0 until itemsArr.length().coerceAtMost(50)) {
+                        val io = itemsArr.getJSONObject(j)
+                        val pName = io.optString("productName").trim()
+                        if (pName.isBlank()) continue
+                        val pId = io.optString("productId").trim().ifBlank {
+                            prodList.firstOrNull { it.name.trim().equals(pName, ignoreCase = true) }?.id.orEmpty()
+                        }
+                        items.add(
+                            InvoiceLineItem(
+                                productId = pId,
+                                productName = pName,
+                                birdCount = io.optLong("birdCount", 0L).coerceAtLeast(0L),
+                                crateCount = io.optLong("crateCount", 0L).coerceAtLeast(0L),
+                                tarePerCrateKg = roundWeight(io.optDouble("tarePerCrateKg", 0.0).coerceAtLeast(0.0)),
+                                grossWeightKg = roundWeight(io.optDouble("grossWeightKg", 0.0).coerceAtLeast(0.0)),
+                                tareWeightKg = roundWeight(io.optDouble("tareWeightKg", 0.0).coerceAtLeast(0.0)),
+                                netWeightKg = roundWeight(io.optDouble("netWeightKg", 0.0).coerceAtLeast(0.0)),
+                                pricePerKg = roundMoney(io.optDouble("pricePerKg", 0.0).coerceAtLeast(0.0)),
+                                costPerKg = roundMoney(io.optDouble("costPerKg", 0.0).coerceAtLeast(0.0)),
+                                lineTotal = roundMoney(io.optDouble("lineTotal", 0.0).coerceAtLeast(0.0))
+                            )
+                        )
+                    }
+                    if (items.isEmpty()) continue
+                    val custName = o.optString("customerName", "عميل نقدي").trim().take(80)
+                    val custId = o.optString("customerId").trim().ifBlank {
+                        custList.firstOrNull { it.name.trim().equals(custName, ignoreCase = true) }?.id.orEmpty()
+                    }
+                    val existingIdx = when {
+                        rawId.isNotBlank() -> invList.indexOfFirst { it.id == rawId }
+                        else -> invList.indexOfFirst { it.invoiceNumber.equals(invNum, ignoreCase = true) }
+                    }
+                    val id = if (existingIdx >= 0) invList[existingIdx].id else rawId.ifBlank { newId() }
+                    val createdTs = tsFromMs(o.optLong("createdAtMs", 0L)) ?: now
+                    val inv = Invoice(
+                        id = id,
+                        invoiceNumber = invNum,
+                        invoiceKind = InvoiceKind.fromRaw(o.optString("invoiceKind")).name,
+                        saleType = SaleType.fromRaw(o.optString("saleType")).name,
+                        customerId = custId,
+                        customerName = custName,
+                        paymentMethod = PaymentMethod.fromRaw(o.optString("paymentMethod")).name,
+                        status = InvoiceStatus.fromRaw(o.optString("status")).name,
+                        items = items,
+                        totalBirds = o.optLong("totalBirds", 0L).coerceAtLeast(0L),
+                        totalGrossKg = roundWeight(o.optDouble("totalGrossKg", 0.0).coerceAtLeast(0.0)),
+                        totalTareKg = roundWeight(o.optDouble("totalTareKg", 0.0).coerceAtLeast(0.0)),
+                        totalNetKg = roundWeight(o.optDouble("totalNetKg", 0.0).coerceAtLeast(0.0)),
+                        subtotal = roundMoney(o.optDouble("subtotal", 0.0).coerceAtLeast(0.0)),
+                        discount = roundMoney(o.optDouble("discount", 0.0).coerceAtLeast(0.0)),
+                        totalAmount = roundMoney(o.optDouble("totalAmount", 0.0).coerceAtLeast(0.0)),
+                        paidAmount = roundMoney(o.optDouble("paidAmount", 0.0).coerceAtLeast(0.0)),
+                        remainingAmount = roundMoney(o.optDouble("remainingAmount", 0.0).coerceAtLeast(0.0)),
+                        previousDebt = roundMoney(o.optDouble("previousDebt", 0.0)),
+                        oldDebtPaid = roundMoney(o.optDouble("oldDebtPaid", 0.0).coerceAtLeast(0.0)),
+                        estimatedCost = roundMoney(o.optDouble("estimatedCost", 0.0).coerceAtLeast(0.0)),
+                        sellerUid = o.optString("sellerUid", ""),
+                        sellerName = o.optString("sellerName", ""),
+                        notes = o.optString("notes", "").take(300),
+                        createdAt = createdTs,
+                        updatedAt = now
+                    )
+                    if (existingIdx >= 0) invList[existingIdx] = inv else invList.add(inv)
+                    count++
+                }
+                _invoices.value = invList.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
+            root.optJSONArray("expenses")?.let { arr ->
+                val expList = _expenses.value.toMutableList()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val rawId = o.optString("id").trim()
+                    val title = o.optString("title").trim().take(100)
+                    if (title.isBlank()) continue
+                    val createdMs = o.optLong("createdAtMs", 0L)
+                    val amount = roundMoney(o.optDouble("amount", 0.0).coerceAtLeast(0.0))
+                    val existingIdx = when {
+                        rawId.isNotBlank() -> expList.indexOfFirst { it.id == rawId }
+                        else -> expList.indexOfFirst {
+                            it.title.trim().equals(title, ignoreCase = true) &&
+                                kotlin.math.abs(it.amount - amount) < 0.01 &&
+                                (createdMs == 0L || kotlin.math.abs((it.createdAt?.toDate()?.time ?: 0L) - createdMs) < 120_000L)
+                        }
+                    }
+                    val id = if (existingIdx >= 0) expList[existingIdx].id else rawId.ifBlank { newId() }
+                    val exp = Expense(
+                        id = id,
+                        title = title,
+                        category = ExpenseCategory.fromRaw(o.optString("category")).name,
+                        amount = amount,
+                        mortalityBirds = o.optLong("mortalityBirds", 0L).coerceAtLeast(0L),
+                        mortalityKg = roundWeight(o.optDouble("mortalityKg", 0.0).coerceAtLeast(0.0)),
+                        sellerUid = o.optString("sellerUid", ""),
+                        sellerName = o.optString("sellerName", ""),
+                        notes = o.optString("notes", "").take(300),
+                        createdAt = tsFromMs(createdMs) ?: now,
+                        updatedAt = now
+                    )
+                    if (existingIdx >= 0) expList[existingIdx] = exp else expList.add(exp)
+                    count++
+                }
+                _expenses.value = expList.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
+            root.optJSONArray("payments")?.let { arr ->
+                val payList = _payments.value.toMutableList()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val rawId = o.optString("id").trim()
+                    val custName = o.optString("customerName").trim().take(80)
+                    val amount = roundMoney(o.optDouble("amount", 0.0))
+                    if (custName.isBlank() || amount <= 0.0) continue
+                    val createdMs = o.optLong("createdAtMs", 0L)
+                    val custId = o.optString("customerId").trim().ifBlank {
+                        custList.firstOrNull { it.name.trim().equals(custName, ignoreCase = true) }?.id.orEmpty()
+                    }
+                    val existingIdx = when {
+                        rawId.isNotBlank() -> payList.indexOfFirst { it.id == rawId }
+                        else -> payList.indexOfFirst {
+                            it.customerName.trim().equals(custName, ignoreCase = true) &&
+                                kotlin.math.abs(it.amount - amount) < 0.01 &&
+                                (createdMs == 0L || kotlin.math.abs((it.createdAt?.toDate()?.time ?: 0L) - createdMs) < 120_000L)
+                        }
+                    }
+                    val id = if (existingIdx >= 0) payList[existingIdx].id else rawId.ifBlank { newId() }
+                    val pay = CustomerPayment(
+                        id = id,
+                        customerId = custId,
+                        customerName = custName,
+                        amount = amount,
+                        paymentMethod = PaymentMethod.fromRaw(o.optString("paymentMethod")).let {
+                            if (it == PaymentMethod.CREDIT) PaymentMethod.CASH else it
+                        }.name,
+                        paymentKind = PaymentKind.fromRaw(o.optString("paymentKind")).name,
+                        sellerUid = o.optString("sellerUid", ""),
+                        sellerName = o.optString("sellerName", ""),
+                        notes = o.optString("notes", "").take(200),
+                        createdAt = tsFromMs(createdMs) ?: now
+                    )
+                    if (existingIdx >= 0) payList[existingIdx] = pay else payList.add(pay)
+                    count++
+                }
+                _payments.value = payList.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
             }
             persist()
             count

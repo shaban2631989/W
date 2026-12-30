@@ -172,17 +172,17 @@ fun FloatingQuickToolsOverlay(
 
         // 1. Translucent Side Edge Handle
         if (!showSideDock) {
-            val yPx = if (handleOffsetY.isNaN()) 0 else handleOffsetY.roundToInt()
             Surface(
                 onClick = { showSideDock = true },
                 shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 4.dp, bottomEnd = 4.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.68f),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
                 tonalElevation = 2.dp,
-                shadowElevation = 2.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset { IntOffset(0, yPx) }
+                    .offset {
+                        IntOffset(0, if (handleOffsetY.isNaN()) 0 else handleOffsetY.roundToInt())
+                    }
                     .minimumInteractiveComponentSize()
                     .pointerInput(maxHeightPx) {
                         detectDragGestures { change, dragAmount ->
@@ -215,15 +215,13 @@ fun FloatingQuickToolsOverlay(
         }
 
         // 2. Draggable Floating Calculator Button
-        val btnX = if (calcOffsetX.isNaN()) 0 else calcOffsetX.roundToInt()
-        val btnY = if (calcOffsetY.isNaN()) 0 else calcOffsetY.roundToInt()
         Surface(
             onClick = { showCalculator = !showCalculator },
             shape = CircleShape,
             color = if (showCalculator) {
                 MaterialTheme.colorScheme.primary
             } else {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f)
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
             },
             contentColor = if (showCalculator) {
                 MaterialTheme.colorScheme.onPrimary
@@ -231,10 +229,14 @@ fun FloatingQuickToolsOverlay(
                 MaterialTheme.colorScheme.onPrimaryContainer
             },
             tonalElevation = 3.dp,
-            shadowElevation = 2.dp,
             border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
             modifier = Modifier
-                .offset { IntOffset(btnX, btnY) }
+                .offset {
+                    IntOffset(
+                        if (calcOffsetX.isNaN()) 0 else calcOffsetX.roundToInt(),
+                        if (calcOffsetY.isNaN()) 0 else calcOffsetY.roundToInt()
+                    )
+                }
                 .size(54.dp)
                 .pointerInput(maxWidthPx, maxHeightPx) {
                     detectDragGestures { change, dragAmount ->

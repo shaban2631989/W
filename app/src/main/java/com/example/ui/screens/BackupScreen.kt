@@ -575,14 +575,16 @@ fun BackupScreen(
                         Text("حفظ للاستعادة", style = MaterialTheme.typography.labelSmall)
                     }
                     TextButton(
-                        onClick = { restoreJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                        onClick = {
+                            restoreJsonLauncher.launch(arrayOf("*/*"))
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("استعادة نسخة", style = MaterialTheme.typography.labelSmall)
+                        Text("استعادة (جميع الصيغ)", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

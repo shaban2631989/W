@@ -950,7 +950,10 @@ fun LocalBackupsManagerSheet(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    if (!entry.jsonFilePath.isNullOrBlank()) {
+                                    if (!entry.jsonFilePath.isNullOrBlank() ||
+                                        !entry.excelFilePath.isNullOrBlank() ||
+                                        !entry.pdfFilePath.isNullOrBlank()
+                                    ) {
                                         Button(
                                             onClick = { confirmingRestore = entry },
                                             enabled = !isBusy,

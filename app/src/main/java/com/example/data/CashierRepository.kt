@@ -18,11 +18,14 @@ import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.persistentCacheSettings
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
@@ -97,6 +100,8 @@ class CashierRepository(
                         StoreSettings()
                     }
                 }
+                .flowOn(Dispatchers.Default)
+                .distinctUntilChanged()
                 .logAndRethrow(userId, OperationType.GET, path)
         )
     }
@@ -110,6 +115,8 @@ class CashierRepository(
                     snap.toObjects(PoultryProduct::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.name }
                 }
+                .flowOn(Dispatchers.Default)
+                .distinctUntilChanged()
                 .logAndRethrow(userId, OperationType.LIST, path)
         )
     }
@@ -123,6 +130,8 @@ class CashierRepository(
                     snap.toObjects(Customer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.debtBalance }
                 }
+                .flowOn(Dispatchers.Default)
+                .distinctUntilChanged()
                 .logAndRethrow(userId, OperationType.LIST, path)
         )
     }
@@ -137,6 +146,8 @@ class CashierRepository(
                 .map { snap ->
                     snap.toObjects(Invoice::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
+                .flowOn(Dispatchers.Default)
+                .distinctUntilChanged()
                 .logAndRethrow(userId, OperationType.LIST, path)
         )
     }
@@ -151,6 +162,8 @@ class CashierRepository(
                 .map { snap ->
                     snap.toObjects(Expense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
+                .flowOn(Dispatchers.Default)
+                .distinctUntilChanged()
                 .logAndRethrow(userId, OperationType.LIST, path)
         )
     }
@@ -165,6 +178,8 @@ class CashierRepository(
                 .map { snap ->
                     snap.toObjects(CustomerPayment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
+                .flowOn(Dispatchers.Default)
+                .distinctUntilChanged()
                 .logAndRethrow(userId, OperationType.LIST, path)
         )
     }
@@ -179,6 +194,8 @@ class CashierRepository(
                 .map { snap ->
                     snap.toObjects(BackupLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
+                .flowOn(Dispatchers.Default)
+                .distinctUntilChanged()
                 .logAndRethrow(userId, OperationType.LIST, path)
         )
     }
@@ -187,26 +204,26 @@ class CashierRepository(
         val doc = userDoc(workspaceUid)
         val pFlow = doc.collection("products").snapshots(MetadataChanges.INCLUDE).map { snap ->
             snap.documents.count { it.metadata.hasPendingWrites() }
-        }.catch { emit(0) }
+        }.flowOn(Dispatchers.Default).distinctUntilChanged().catch { emit(0) }
         val cFlow = doc.collection("customers").snapshots(MetadataChanges.INCLUDE).map { snap ->
             snap.documents.count { it.metadata.hasPendingWrites() }
-        }.catch { emit(0) }
+        }.flowOn(Dispatchers.Default).distinctUntilChanged().catch { emit(0) }
         val iFlow = doc.collection("invoices").orderBy("createdAt", Query.Direction.DESCENDING).limit(100)
             .snapshots(MetadataChanges.INCLUDE).map { snap ->
                 snap.documents.count { it.metadata.hasPendingWrites() }
-            }.catch { emit(0) }
+            }.flowOn(Dispatchers.Default).distinctUntilChanged().catch { emit(0) }
         val eFlow = doc.collection("expenses").orderBy("createdAt", Query.Direction.DESCENDING).limit(100)
             .snapshots(MetadataChanges.INCLUDE).map { snap ->
                 snap.documents.count { it.metadata.hasPendingWrites() }
-            }.catch { emit(0) }
+            }.flowOn(Dispatchers.Default).distinctUntilChanged().catch { emit(0) }
         val payFlow = doc.collection("payments").orderBy("createdAt", Query.Direction.DESCENDING).limit(100)
             .snapshots(MetadataChanges.INCLUDE).map { snap ->
                 snap.documents.count { it.metadata.hasPendingWrites() }
-            }.catch { emit(0) }
+            }.flowOn(Dispatchers.Default).distinctUntilChanged().catch { emit(0) }
 
         return combine(pFlow, cFlow, iFlow, eFlow, payFlow) { counts ->
             counts.sum()
-        }
+        }.distinctUntilChanged()
     }
 
     suspend fun waitForPendingSync(timeoutMs: Long = 8000L): Boolean {
@@ -235,6 +252,8 @@ class CashierRepository(
                     snap.toObjects(StoreInvite::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
+                .distinctUntilChanged()
                 .logAndRethrow(uid, OperationType.LIST, path)
         )
     }
@@ -249,6 +268,8 @@ class CashierRepository(
                     snap.toObjects(StoreMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.displayName }
                 }
+                .flowOn(Dispatchers.Default)
+                .distinctUntilChanged()
                 .logAndRethrow(targetUid, OperationType.LIST, path)
         )
     }
@@ -1574,7 +1595,7 @@ class CashierRepository(
         }
     }
 
-    // ---- Full JSON Backup Restore ----
+    // ---- Full JSON / Excel Backup Restore ----
 
     suspend fun restoreFromBackupJson(
         jsonContent: String,
@@ -1594,9 +1615,9 @@ class CashierRepository(
                     val existsInCache = withTimeoutOrNull(500L) { ref.get(Source.CACHE).await().exists() } == true
                     val exists = if (existsInCache) true else withTimeoutOrNull(1200L) { ref.get().await().exists() } ?: false
                     val base = mapOf(
-                        "storeName" to storeJson.optString("storeName", "كاشير بلس للدواجن").take(80),
+                        "storeName" to storeJson.optString("storeName", "كاشير بلس للدواجن").ifBlank { "كاشير بلس للدواجن" }.take(80),
                         "phone" to storeJson.optString("phone", "").take(30),
-                        "currency" to storeJson.optString("currency", "ج.م").take(10),
+                        "currency" to storeJson.optString("currency", "ج.م").ifBlank { "ج.م" }.take(10),
                         "defaultCrateWeightKg" to roundWeight(storeJson.optDouble("defaultCrateWeightKg", 5.5).coerceIn(0.0, 50.0)),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -1605,57 +1626,333 @@ class CashierRepository(
                 }
             }
 
+            // Look up existing IDs & names so Excel restores (which lack IDs) update instead of duplicating
+            // and existing documents use compliant update() instead of failing createdAt rules.
+            val existingProductIds = hashSetOf<String>()
+            val existingProductByName = hashMapOf<String, String>()
+            runCatching {
+                val snap = withTimeoutOrNull(1200L) { userDoc(uid).collection("products").get().await() }
+                    ?: withTimeoutOrNull(500L) { userDoc(uid).collection("products").get(Source.CACHE).await() }
+                snap?.documents?.forEach { d ->
+                    existingProductIds.add(d.id)
+                    val n = d.getString("name")?.trim()?.lowercase().orEmpty()
+                    if (n.isNotBlank()) existingProductByName.putIfAbsent(n, d.id)
+                }
+            }
+
+            val existingCustomerIds = hashSetOf<String>()
+            val existingCustomerByName = hashMapOf<String, String>()
+            runCatching {
+                val snap = withTimeoutOrNull(1200L) { userDoc(uid).collection("customers").get().await() }
+                    ?: withTimeoutOrNull(500L) { userDoc(uid).collection("customers").get(Source.CACHE).await() }
+                snap?.documents?.forEach { d ->
+                    existingCustomerIds.add(d.id)
+                    val n = d.getString("name")?.trim()?.lowercase().orEmpty()
+                    if (n.isNotBlank()) existingCustomerByName.putIfAbsent(n, d.id)
+                }
+            }
+
+            val resolvedProductIdsByName = hashMapOf<String, String>()
+            val resolvedCustomerIdsByName = hashMapOf<String, String>()
+            resolvedProductIdsByName.putAll(existingProductByName)
+            resolvedCustomerIdsByName.putAll(existingCustomerByName)
+
             val batch = db.batch()
+            val pendingBalanceUpdates = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
+
             val productsArr = root.optJSONArray("products") ?: JSONArray()
-            for (i in 0 until productsArr.length().coerceAtMost(100)) {
+            for (i in 0 until productsArr.length().coerceAtMost(120)) {
                 val obj = productsArr.getJSONObject(i)
-                val id = obj.optString("id").takeIf { it.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) }
-                val ref = if (id != null) userDoc(uid).collection("products").document(id)
+                val pName = obj.optString("name", "صنف").trim().ifBlank { "صنف" }.take(80)
+                val rawId = obj.optString("id").trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) }
+                val matchedId = rawId ?: existingProductByName[pName.lowercase()]
+                val ref = if (matchedId != null) userDoc(uid).collection("products").document(matchedId)
                 else userDoc(uid).collection("products").document()
-                batch.set(
-                    ref,
-                    mapOf(
-                        "name" to obj.optString("name", "صنف").take(80),
-                        "category" to PoultryCategory.fromRaw(obj.optString("category")).name,
-                        "retailPricePerKg" to roundMoney(obj.optDouble("retailPricePerKg", 0.0).coerceAtLeast(0.0)),
-                        "wholesalePricePerKg" to roundMoney(obj.optDouble("wholesalePricePerKg", 0.0).coerceAtLeast(0.0)),
-                        "costPerKg" to roundMoney(obj.optDouble("costPerKg", 0.0).coerceAtLeast(0.0)),
-                        "stockBirds" to obj.optLong("stockBirds", 0L).coerceAtLeast(0L),
-                        "stockKg" to roundWeight(obj.optDouble("stockKg", 0.0).coerceAtLeast(0.0)),
-                        "lowStockBirds" to obj.optLong("lowStockBirds", 10L).coerceAtLeast(0L),
-                        "notes" to obj.optString("notes", "").take(200),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val alreadyExists = matchedId != null && existingProductIds.contains(matchedId)
+                resolvedProductIdsByName[pName.lowercase()] = ref.id
+
+                val fields = mapOf(
+                    "name" to pName,
+                    "category" to PoultryCategory.fromRaw(obj.optString("category")).name,
+                    "retailPricePerKg" to roundMoney(obj.optDouble("retailPricePerKg", 0.0).coerceIn(0.0, 100000.0)),
+                    "wholesalePricePerKg" to roundMoney(obj.optDouble("wholesalePricePerKg", 0.0).coerceIn(0.0, 100000.0)),
+                    "costPerKg" to roundMoney(obj.optDouble("costPerKg", 0.0).coerceIn(0.0, 100000.0)),
+                    "stockBirds" to obj.optLong("stockBirds", 0L).coerceIn(-100000L, 1000000L),
+                    "stockKg" to roundWeight(obj.optDouble("stockKg", 0.0).coerceIn(-1000000.0, 10000000.0)),
+                    "lowStockBirds" to obj.optLong("lowStockBirds", 10L).coerceIn(0L, 1000000L),
+                    "notes" to obj.optString("notes", "").take(200),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (alreadyExists) {
+                    batch.update(ref, fields)
+                } else {
+                    batch.set(ref, fields + ("createdAt" to FieldValue.serverTimestamp()))
+                }
                 restoredCount++
             }
 
             val customersArr = root.optJSONArray("customers") ?: JSONArray()
             for (i in 0 until customersArr.length().coerceAtMost(150)) {
                 val obj = customersArr.getJSONObject(i)
-                val id = obj.optString("id").takeIf { it.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) }
-                val ref = if (id != null) userDoc(uid).collection("customers").document(id)
+                val cName = obj.optString("name", "عميل").trim().ifBlank { "عميل" }.take(80)
+                val rawId = obj.optString("id").trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) }
+                val matchedId = rawId ?: existingCustomerByName[cName.lowercase()]
+                val ref = if (matchedId != null) userDoc(uid).collection("customers").document(matchedId)
                 else userDoc(uid).collection("customers").document()
-                batch.set(
-                    ref,
-                    mapOf(
-                        "name" to obj.optString("name", "عميل").take(80),
-                        "phone" to obj.optString("phone", "").take(30),
-                        "customerType" to CustomerType.fromRaw(obj.optString("customerType")).name,
-                        "debtBalance" to roundMoney(obj.optDouble("debtBalance", 0.0).coerceIn(-100_000_000.0, 100_000_000.0)),
-                        "totalPurchases" to roundMoney(obj.optDouble("totalPurchases", 0.0).coerceAtLeast(0.0)),
-                        "notes" to obj.optString("notes", "").take(300),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val alreadyExists = matchedId != null && existingCustomerIds.contains(matchedId)
+                resolvedCustomerIdsByName[cName.lowercase()] = ref.id
+
+                val debtVal = roundMoney(obj.optDouble("debtBalance", 0.0).coerceIn(-100_000_000.0, 100_000_000.0))
+                val totalPurchVal = roundMoney(obj.optDouble("totalPurchases", 0.0).coerceIn(0.0, 100_000_000.0))
+                val infoFields = mapOf(
+                    "name" to cName,
+                    "phone" to obj.optString("phone", "").take(30),
+                    "customerType" to CustomerType.fromRaw(obj.optString("customerType")).name,
+                    "notes" to obj.optString("notes", "").take(300),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (alreadyExists) {
+                    batch.update(ref, infoFields)
+                    pendingBalanceUpdates.add(
+                        ref to mapOf(
+                            "debtBalance" to debtVal,
+                            "totalPurchases" to totalPurchVal,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    batch.set(
+                        ref,
+                        infoFields + mapOf(
+                            "debtBalance" to debtVal,
+                            "totalPurchases" to totalPurchVal,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
                 restoredCount++
             }
 
             if (restoredCount > 0) {
                 batch.commit().awaitQueuedOrOnline()
             }
+
+            if (pendingBalanceUpdates.isNotEmpty()) {
+                val balBatch = db.batch()
+                pendingBalanceUpdates.forEach { (ref, balFields) ->
+                    balBatch.update(ref, balFields)
+                }
+                runCatching { balBatch.commit().awaitQueuedOrOnline() }
+            }
+
+            // Best-effort restore for invoices, expenses, and payments (separate batches so rule edge cases never fail main restore)
+            val existingInvoiceNumbers = hashSetOf<String>()
+            val existingInvoiceIds = hashSetOf<String>()
+            runCatching {
+                val snap = withTimeoutOrNull(1200L) { userDoc(uid).collection("invoices").limit(250).get().await() }
+                    ?: withTimeoutOrNull(500L) { userDoc(uid).collection("invoices").limit(250).get(Source.CACHE).await() }
+                snap?.documents?.forEach { d ->
+                    existingInvoiceIds.add(d.id)
+                    d.getString("invoiceNumber")?.trim()?.takeIf { it.isNotBlank() }?.let { existingInvoiceNumbers.add(it) }
+                }
+            }
+
+            val invoicesArr = root.optJSONArray("invoices") ?: JSONArray()
+            if (invoicesArr.length() > 0) {
+                runCatching {
+                    val invBatch = db.batch()
+                    var invOps = 0
+                    for (i in 0 until invoicesArr.length().coerceAtMost(150)) {
+                        val o = invoicesArr.getJSONObject(i)
+                        val invNum = o.optString("invoiceNumber").trim().take(40)
+                        val rawId = o.optString("id").trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) }
+                        if (invNum.isBlank() || existingInvoiceNumbers.contains(invNum)) continue
+                        if (rawId != null && existingInvoiceIds.contains(rawId)) continue
+                        if (InvoiceStatus.fromRaw(o.optString("status")) != InvoiceStatus.COMPLETED) continue
+                        val itemsArr = o.optJSONArray("items") ?: JSONArray()
+                        val itemMaps = mutableListOf<Map<String, Any>>()
+                        for (j in 0 until itemsArr.length().coerceAtMost(50)) {
+                            val io = itemsArr.getJSONObject(j)
+                            val pName = io.optString("productName").trim()
+                            if (pName.isBlank()) continue
+                            val pId = io.optString("productId").trim().ifBlank {
+                                resolvedProductIdsByName[pName.lowercase()].orEmpty()
+                            }
+                            itemMaps.add(
+                                InvoiceLineItem(
+                                    productId = pId,
+                                    productName = pName,
+                                    birdCount = io.optLong("birdCount", 0L).coerceAtLeast(0L),
+                                    crateCount = io.optLong("crateCount", 0L).coerceAtLeast(0L),
+                                    tarePerCrateKg = roundWeight(io.optDouble("tarePerCrateKg", 0.0).coerceAtLeast(0.0)),
+                                    grossWeightKg = roundWeight(io.optDouble("grossWeightKg", 0.0).coerceAtLeast(0.0)),
+                                    tareWeightKg = roundWeight(io.optDouble("tareWeightKg", 0.0).coerceAtLeast(0.0)),
+                                    netWeightKg = roundWeight(io.optDouble("netWeightKg", 0.0).coerceAtLeast(0.0)),
+                                    pricePerKg = roundMoney(io.optDouble("pricePerKg", 0.0).coerceAtLeast(0.0)),
+                                    costPerKg = roundMoney(io.optDouble("costPerKg", 0.0).coerceAtLeast(0.0)),
+                                    lineTotal = roundMoney(io.optDouble("lineTotal", 0.0).coerceAtLeast(0.0))
+                                ).toMap()
+                            )
+                        }
+                        if (itemMaps.isEmpty()) continue
+                        val custName = o.optString("customerName", "عميل نقدي").trim().ifBlank { "عميل نقدي" }.take(80)
+                        val custId = o.optString("customerId").trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) }
+                            ?: resolvedCustomerIdsByName[custName.lowercase()].orEmpty()
+                        val ref = if (rawId != null) userDoc(uid).collection("invoices").document(rawId)
+                        else userDoc(uid).collection("invoices").document()
+                        invBatch.set(
+                            ref,
+                            mapOf(
+                                "invoiceNumber" to invNum,
+                                "invoiceKind" to InvoiceKind.fromRaw(o.optString("invoiceKind")).name,
+                                "saleType" to SaleType.fromRaw(o.optString("saleType")).name,
+                                "customerId" to custId,
+                                "customerName" to custName,
+                                "paymentMethod" to PaymentMethod.fromRaw(o.optString("paymentMethod")).name,
+                                "status" to InvoiceStatus.COMPLETED.name,
+                                "items" to itemMaps,
+                                "totalBirds" to o.optLong("totalBirds", 0L).coerceIn(0L, 1000000L),
+                                "totalGrossKg" to roundWeight(o.optDouble("totalGrossKg", 0.0).coerceIn(0.0, 1000000.0)),
+                                "totalTareKg" to roundWeight(o.optDouble("totalTareKg", 0.0).coerceIn(0.0, 1000000.0)),
+                                "totalNetKg" to roundWeight(o.optDouble("totalNetKg", 0.0).coerceIn(0.0, 1000000.0)),
+                                "subtotal" to roundMoney(o.optDouble("subtotal", 0.0).coerceIn(0.0, 100000000.0)),
+                                "discount" to roundMoney(o.optDouble("discount", 0.0).coerceIn(0.0, 100000000.0)),
+                                "totalAmount" to roundMoney(o.optDouble("totalAmount", 0.0).coerceIn(0.0, 100000000.0)),
+                                "paidAmount" to roundMoney(o.optDouble("paidAmount", 0.0).coerceIn(0.0, 100000000.0)),
+                                "remainingAmount" to roundMoney(o.optDouble("remainingAmount", 0.0).coerceIn(0.0, 100000000.0)),
+                                "previousDebt" to roundMoney(o.optDouble("previousDebt", 0.0).coerceIn(-100000000.0, 100000000.0)),
+                                "oldDebtPaid" to roundMoney(o.optDouble("oldDebtPaid", 0.0).coerceIn(0.0, 100000000.0)),
+                                "estimatedCost" to roundMoney(o.optDouble("estimatedCost", 0.0).coerceIn(0.0, 100000000.0)),
+                                "sellerUid" to actorUid,
+                                "sellerName" to o.optString("sellerName", "").take(80),
+                                "notes" to o.optString("notes", "").take(300),
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        existingInvoiceNumbers.add(invNum)
+                        invOps++
+                    }
+                    if (invOps > 0) {
+                        invBatch.commit().awaitQueuedOrOnline()
+                        restoredCount += invOps
+                    }
+                }
+            }
+
+            val existingExpenseKeys = hashSetOf<String>()
+            val existingExpenseIds = hashSetOf<String>()
+            runCatching {
+                val snap = withTimeoutOrNull(1200L) { userDoc(uid).collection("expenses").limit(200).get().await() }
+                    ?: withTimeoutOrNull(500L) { userDoc(uid).collection("expenses").limit(200).get(Source.CACHE).await() }
+                snap?.documents?.forEach { d ->
+                    existingExpenseIds.add(d.id)
+                    val t = d.getString("title")?.trim()?.lowercase().orEmpty()
+                    val a = d.getDouble("amount") ?: 0.0
+                    if (t.isNotBlank()) existingExpenseKeys.add("$t|${roundMoney(a)}")
+                }
+            }
+
+            val expensesArr = root.optJSONArray("expenses") ?: JSONArray()
+            if (expensesArr.length() > 0) {
+                runCatching {
+                    val expBatch = db.batch()
+                    var expOps = 0
+                    for (i in 0 until expensesArr.length().coerceAtMost(120)) {
+                        val o = expensesArr.getJSONObject(i)
+                        val title = o.optString("title").trim().take(100)
+                        val rawId = o.optString("id").trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) }
+                        if (title.isBlank()) continue
+                        if (rawId != null && existingExpenseIds.contains(rawId)) continue
+                        val amount = roundMoney(o.optDouble("amount", 0.0).coerceIn(0.0, 100000000.0))
+                        val key = "${title.lowercase()}|$amount"
+                        if (rawId == null && existingExpenseKeys.contains(key)) continue
+                        val ref = if (rawId != null) userDoc(uid).collection("expenses").document(rawId)
+                        else userDoc(uid).collection("expenses").document()
+                        expBatch.set(
+                            ref,
+                            mapOf(
+                                "title" to title,
+                                "category" to ExpenseCategory.fromRaw(o.optString("category")).name,
+                                "amount" to amount,
+                                "mortalityBirds" to o.optLong("mortalityBirds", 0L).coerceIn(0L, 1000000L),
+                                "mortalityKg" to roundWeight(o.optDouble("mortalityKg", 0.0).coerceIn(0.0, 1000000.0)),
+                                "sellerUid" to actorUid,
+                                "sellerName" to o.optString("sellerName", "").take(80),
+                                "notes" to o.optString("notes", "").take(300),
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        existingExpenseKeys.add(key)
+                        expOps++
+                    }
+                    if (expOps > 0) {
+                        expBatch.commit().awaitQueuedOrOnline()
+                        restoredCount += expOps
+                    }
+                }
+            }
+
+            val existingPaymentIds = hashSetOf<String>()
+            val existingPaymentKeys = hashSetOf<String>()
+            runCatching {
+                val snap = withTimeoutOrNull(1200L) { userDoc(uid).collection("payments").limit(200).get().await() }
+                    ?: withTimeoutOrNull(500L) { userDoc(uid).collection("payments").limit(200).get(Source.CACHE).await() }
+                snap?.documents?.forEach { d ->
+                    existingPaymentIds.add(d.id)
+                    val cn = d.getString("customerName")?.trim()?.lowercase().orEmpty()
+                    val a = d.getDouble("amount") ?: 0.0
+                    if (cn.isNotBlank()) existingPaymentKeys.add("$cn|${roundMoney(a)}")
+                }
+            }
+
+            val paymentsArr = root.optJSONArray("payments") ?: JSONArray()
+            if (paymentsArr.length() > 0) {
+                runCatching {
+                    val payBatch = db.batch()
+                    var payOps = 0
+                    for (i in 0 until paymentsArr.length().coerceAtMost(120)) {
+                        val o = paymentsArr.getJSONObject(i)
+                        val custName = o.optString("customerName").trim().take(80)
+                        val amount = roundMoney(o.optDouble("amount", 0.0))
+                        if (custName.isBlank() || amount <= 0.0 || amount > 100000000.0) continue
+                        val rawId = o.optString("id").trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) }
+                        if (rawId != null && existingPaymentIds.contains(rawId)) continue
+                        val key = "${custName.lowercase()}|$amount"
+                        if (rawId == null && existingPaymentKeys.contains(key)) continue
+                        val custId = o.optString("customerId").trim().takeIf { it.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) }
+                            ?: resolvedCustomerIdsByName[custName.lowercase()]
+                            ?: continue
+                        val method = PaymentMethod.fromRaw(o.optString("paymentMethod")).let {
+                            if (it == PaymentMethod.CREDIT) PaymentMethod.CASH else it
+                        }.name
+                        val ref = if (rawId != null) userDoc(uid).collection("payments").document(rawId)
+                        else userDoc(uid).collection("payments").document()
+                        payBatch.set(
+                            ref,
+                            mapOf(
+                                "customerId" to custId,
+                                "customerName" to custName,
+                                "amount" to amount,
+                                "paymentMethod" to method,
+                                "paymentKind" to PaymentKind.fromRaw(o.optString("paymentKind")).name,
+                                "sellerUid" to actorUid,
+                                "sellerName" to o.optString("sellerName", "").take(80),
+                                "notes" to o.optString("notes", "").take(200),
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        existingPaymentKeys.add(key)
+                        payOps++
+                    }
+                    if (payOps > 0) {
+                        payBatch.commit().awaitQueuedOrOnline()
+                        restoredCount += payOps
+                    }
+                }
+            }
+
             Result.success(restoredCount)
         } catch (e: CancellationException) {
             throw e

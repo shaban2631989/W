@@ -96,6 +96,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val wideClockFormat = ThreadLocal.withInitial { SimpleDateFormat("EEEE d MMM • h:mm a", Locale("ar")) }
+
 private enum class WideVoucherFilter(val label: String) {
     ALL("الكل"),
     RECEIPT("قبض"),
@@ -185,8 +187,7 @@ fun WideHomeCashierDashboard(
         }
     }
     val clockText = remember(nowMs) {
-        val sdf = SimpleDateFormat("EEEE d MMM • h:mm a", Locale("ar"))
-        localizeNumber(sdf.format(Date(nowMs)))
+        localizeNumber(wideClockFormat.get()!!.format(Date(nowMs)))
     }
 
     val primaryColor = MaterialTheme.colorScheme.primary

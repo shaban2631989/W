@@ -128,7 +128,6 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SmartAssistantSheet
 import com.example.ui.screens.TeamSyncSheet
 import com.example.ui.screens.VoucherKind
-import com.example.ui.screens.findDuplicateCustomerGroups
 import com.example.ui.theme.CashierTheme
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -292,20 +291,13 @@ private fun AuthenticatedCashierApp(
     val invoicesState by viewModel.invoicesState.collectAsStateWithLifecycle()
     val expensesState by viewModel.expensesState.collectAsStateWithLifecycle()
     val paymentsState by viewModel.paymentsState.collectAsStateWithLifecycle()
-    val backupLogsState by viewModel.backupLogsState.collectAsStateWithLifecycle()
     val backupPrefs by viewModel.backupPrefs.collectAsStateWithLifecycle()
     val saleType by viewModel.saleType.collectAsStateWithLifecycle()
     val invoiceKind by viewModel.invoiceKind.collectAsStateWithLifecycle()
     val cartItems by viewModel.cartItems.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val localBackups by viewModel.localBackups.collectAsStateWithLifecycle()
-    val driveBackups by viewModel.driveBackups.collectAsStateWithLifecycle()
-    val isLoadingDriveBackups by viewModel.isLoadingDriveBackups.collectAsStateWithLifecycle()
-    val driveBackupsError by viewModel.driveBackupsError.collectAsStateWithLifecycle()
-    val teamInvites by viewModel.teamInvitesState.collectAsStateWithLifecycle()
-    val teamMembers by viewModel.teamMembersState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
-    val isBackingUp by viewModel.isBackingUp.collectAsStateWithLifecycle()
 
     val store = (storeState as? UiState.Success)?.data ?: StoreSettings()
     val products = (productsState as? UiState.Success)?.data ?: emptyList()
@@ -313,10 +305,6 @@ private fun AuthenticatedCashierApp(
     val invoices = (invoicesState as? UiState.Success)?.data ?: emptyList()
     val expenses = (expensesState as? UiState.Success)?.data ?: emptyList()
     val payments = (paymentsState as? UiState.Success)?.data ?: emptyList()
-
-    val smartAssistantViewModel: SmartAssistantViewModel = viewModel()
-    val assistantMessages by smartAssistantViewModel.messages.collectAsStateWithLifecycle()
-    val assistantUiState by smartAssistantViewModel.uiState.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(CashierTab.HOME) }
     var secondaryScreen by remember { mutableStateOf(SecondaryScreen.NONE) }
@@ -335,7 +323,6 @@ private fun AuthenticatedCashierApp(
     var showSmartAssistantSheet by remember { mutableStateOf(false) }
     var showCustomerMaintenanceSheet by remember { mutableStateOf(false) }
     var showQuickBulkPricesSheet by remember { mutableStateOf(false) }
-    val duplicateGroupsCount = remember(customers) { findDuplicateCustomerGroups(customers).size }
     val snackbarHostState = remember { SnackbarHostState() }
     val isDarkTheme = when (backupPrefs.themeModeEnum()) {
         AppThemeMode.DARK -> true
@@ -559,46 +546,50 @@ private fun AuthenticatedCashierApp(
                                         onPrintInventoryPdf = { viewModel.printInventoryPdf(context) }
                                     )
 
-                                    SecondaryScreen.BACKUP -> BackupScreen(
-                                        store = store,
-                                        userEmail = userEmail,
-                                        backupPrefs = backupPrefs,
-                                        logsState = backupLogsState,
-                                        isBackingUp = isBackingUp,
-                                        isLocalMode = isLocalMode,
-                                        syncStatus = syncStatus,
-                                        localBackupsCount = localBackups.size,
-                                        onSaveStoreSettings = viewModel::saveStoreSettings,
-                                        onUpdateBackupPrefs = viewModel::updateBackupPreferences,
-                                        onDriveFolderPicked = viewModel::setDriveFolderUri,
-                                        onDriveAccountAuthorized = { token ->
-                                            viewModel.onDriveAccountAuthorized(token, runImmediateBackup = true)
-                                        },
-                                        onRunDriveAccountBackupNow = { onNeedsReauth ->
-                                            viewModel.runDriveAccountBackupNow(onNeedsReauth)
-                                        },
-                                        onDisconnectDriveAccount = viewModel::disconnectDriveAccount,
-                                        onExportManualPdfToUri = viewModel::exportManualPdfToUri,
-                                        onExportManualExcelToUri = viewModel::exportManualExcelToUri,
-                                        onExportManualToUri = viewModel::exportManualBackupToUri,
-                                        onPrintFullBackupPdf = { viewModel.printFullBackupPdf(context) },
-                                        onRestoreFromUri = viewModel::restoreFromUri,
-                                        onOpenDriveRestore = {
-                                            showDriveBackupsSheet = true
-                                            viewModel.loadLatestDriveBackups(20)
-                                        },
-                                        onRunFullBackupNow = viewModel::runFullBackupNow,
-                                        onRunLocalBackupNow = viewModel::runLocalBackupNow,
-                                        onOpenLocalBackups = { showLocalBackupsSheet = true },
-                                        onOpenTeamSync = { showTeamSyncSheet = true },
-                                        onSyncNow = { viewModel.syncNow(silent = false) },
-                                        onTestTelegram = viewModel::testTelegramConnection,
-                                        onShareWhatsappBackup = viewModel::shareFullBackupOnWhatsapp,
-                                        onRequestSignIn = onRequestSignIn,
-                                        onSignOut = {
-                                            signOut(context = context, credentialManager = credentialManager, scope = scope)
-                                        }
-                                    )
+                                    SecondaryScreen.BACKUP -> {
+                                        val backupLogsState by viewModel.backupLogsState.collectAsStateWithLifecycle()
+                                        val isBackingUp by viewModel.isBackingUp.collectAsStateWithLifecycle()
+                                        BackupScreen(
+                                            store = store,
+                                            userEmail = userEmail,
+                                            backupPrefs = backupPrefs,
+                                            logsState = backupLogsState,
+                                            isBackingUp = isBackingUp,
+                                            isLocalMode = isLocalMode,
+                                            syncStatus = syncStatus,
+                                            localBackupsCount = localBackups.size,
+                                            onSaveStoreSettings = viewModel::saveStoreSettings,
+                                            onUpdateBackupPrefs = viewModel::updateBackupPreferences,
+                                            onDriveFolderPicked = viewModel::setDriveFolderUri,
+                                            onDriveAccountAuthorized = { token ->
+                                                viewModel.onDriveAccountAuthorized(token, runImmediateBackup = true)
+                                            },
+                                            onRunDriveAccountBackupNow = { onNeedsReauth ->
+                                                viewModel.runDriveAccountBackupNow(onNeedsReauth)
+                                            },
+                                            onDisconnectDriveAccount = viewModel::disconnectDriveAccount,
+                                            onExportManualPdfToUri = viewModel::exportManualPdfToUri,
+                                            onExportManualExcelToUri = viewModel::exportManualExcelToUri,
+                                            onExportManualToUri = viewModel::exportManualBackupToUri,
+                                            onPrintFullBackupPdf = { viewModel.printFullBackupPdf(context) },
+                                            onRestoreFromUri = viewModel::restoreFromUri,
+                                            onOpenDriveRestore = {
+                                                showDriveBackupsSheet = true
+                                                viewModel.loadLatestDriveBackups(20)
+                                            },
+                                            onRunFullBackupNow = viewModel::runFullBackupNow,
+                                            onRunLocalBackupNow = viewModel::runLocalBackupNow,
+                                            onOpenLocalBackups = { showLocalBackupsSheet = true },
+                                            onOpenTeamSync = { showTeamSyncSheet = true },
+                                            onSyncNow = { viewModel.syncNow(silent = false) },
+                                            onTestTelegram = viewModel::testTelegramConnection,
+                                            onShareWhatsappBackup = viewModel::shareFullBackupOnWhatsapp,
+                                            onRequestSignIn = onRequestSignIn,
+                                            onSignOut = {
+                                                signOut(context = context, credentialManager = credentialManager, scope = scope)
+                                            }
+                                        )
+                                    }
 
                                     SecondaryScreen.NONE -> Unit
                                 }
@@ -606,103 +597,114 @@ private fun AuthenticatedCashierApp(
                         }
                     } else {
                         when (currentTab) {
-                            CashierTab.HOME -> HomeScreen(
-                                store = store,
-                                prefs = backupPrefs,
-                                isLocalMode = isLocalMode,
-                                syncStatus = syncStatus,
-                                localBackupsCount = localBackups.size,
-                                products = products,
-                                customers = customers,
-                                invoices = invoices,
-                                expenses = expenses,
-                                payments = payments,
-                                onOpenPos = { currentTab = CashierTab.POS },
-                                onOpenInventory = { secondaryScreen = SecondaryScreen.INVENTORY },
-                                onOpenCustomers = { currentTab = CashierTab.CUSTOMERS },
-                                onOpenReports = { currentTab = CashierTab.REPORTS },
-                                onOpenBackup = { secondaryScreen = SecondaryScreen.BACKUP },
-                                onOpenSettings = { currentTab = CashierTab.SETTINGS },
-                                onOpenTeamSync = { showTeamSyncSheet = true },
-                                onOpenLocalBackups = { showLocalBackupsSheet = true },
-                                onOpenSmartAssistant = { showSmartAssistantSheet = true },
-                                onToggleTheme = viewModel::toggleThemeMode,
-                                onUpdatePrefs = viewModel::updateBackupPreferences,
-                                onBulkUpdatePrices = viewModel::bulkUpdatePrices,
-                                onAddExpense = viewModel::addExpense,
-                                onUpdateExpense = viewModel::updateExpense,
-                                onDeleteExpense = viewModel::deleteExpense,
-                                onRecordReceiptPayment = viewModel::recordPartyPayment,
-                                onDeleteLocalPayment = viewModel::deleteLocalPayment,
-                                onPrintPeriodPdf = { label, invs, exps ->
-                                    viewModel.printReportPdf(context, label, invs, exps)
-                                },
-                                onShareCustomerPdf = viewModel::shareCustomerStatementOnWhatsapp,
-                                onPrintCustomerPdf = { cust -> viewModel.printCustomerStatementPdf(context, cust) },
-                                onSendCustomerTelegram = viewModel::sendCustomerStatementToTelegram,
-                                onShareExcelWhatsapp = {
-                                    viewModel.shareFullBackupOnWhatsapp(BackupFileFormat.EXCEL)
-                                },
-                                onSaveQuickNotes = viewModel::saveQuickNotes,
-                                onSendPaymentReminder = viewModel::sendPaymentReminderOnWhatsapp,
-                                onOpenInvoice = { activeReceiptInvoice = it },
-                                onEditInvoice = { editingInvoice = it },
-                                onOpenPayment = { activeReceiptPayment = it },
-                                onOpenExpense = { activeExpenseVoucher = it }
-                            )
+                            CashierTab.HOME -> {
+                                val overdueReminders by viewModel.overdueRemindersState.collectAsStateWithLifecycle()
+                                HomeScreen(
+                                    store = store,
+                                    prefs = backupPrefs,
+                                    isLocalMode = isLocalMode,
+                                    syncStatus = syncStatus,
+                                    localBackupsCount = localBackups.size,
+                                    products = products,
+                                    customers = customers,
+                                    invoices = invoices,
+                                    expenses = expenses,
+                                    payments = payments,
+                                    overdueReminders = overdueReminders,
+                                    onOpenPos = { currentTab = CashierTab.POS },
+                                    onOpenInventory = { secondaryScreen = SecondaryScreen.INVENTORY },
+                                    onOpenCustomers = { currentTab = CashierTab.CUSTOMERS },
+                                    onOpenReports = { currentTab = CashierTab.REPORTS },
+                                    onOpenBackup = { secondaryScreen = SecondaryScreen.BACKUP },
+                                    onOpenSettings = { currentTab = CashierTab.SETTINGS },
+                                    onOpenTeamSync = { showTeamSyncSheet = true },
+                                    onOpenLocalBackups = { showLocalBackupsSheet = true },
+                                    onOpenSmartAssistant = { showSmartAssistantSheet = true },
+                                    onToggleTheme = viewModel::toggleThemeMode,
+                                    onUpdatePrefs = viewModel::updateBackupPreferences,
+                                    onBulkUpdatePrices = viewModel::bulkUpdatePrices,
+                                    onAddExpense = viewModel::addExpense,
+                                    onUpdateExpense = viewModel::updateExpense,
+                                    onDeleteExpense = viewModel::deleteExpense,
+                                    onRecordReceiptPayment = viewModel::recordPartyPayment,
+                                    onDeleteLocalPayment = viewModel::deleteLocalPayment,
+                                    onPrintPeriodPdf = { label, invs, exps ->
+                                        viewModel.printReportPdf(context, label, invs, exps)
+                                    },
+                                    onShareCustomerPdf = viewModel::shareCustomerStatementOnWhatsapp,
+                                    onPrintCustomerPdf = { cust -> viewModel.printCustomerStatementPdf(context, cust) },
+                                    onSendCustomerTelegram = viewModel::sendCustomerStatementToTelegram,
+                                    onShareExcelWhatsapp = {
+                                        viewModel.shareFullBackupOnWhatsapp(BackupFileFormat.EXCEL)
+                                    },
+                                    onSaveQuickNotes = viewModel::saveQuickNotes,
+                                    onSendPaymentReminder = viewModel::sendPaymentReminderOnWhatsapp,
+                                    onOpenInvoice = { activeReceiptInvoice = it },
+                                    onEditInvoice = { editingInvoice = it },
+                                    onOpenPayment = { activeReceiptPayment = it },
+                                    onOpenExpense = { activeExpenseVoucher = it }
+                                )
+                            }
 
-                            CashierTab.POS -> PosScreen(
-                                store = store,
-                                productsState = productsState,
-                                customers = customers,
-                                invoices = invoices,
-                                payments = payments,
-                                saleType = saleType,
-                                invoiceKind = invoiceKind,
-                                cartItems = cartItems,
-                                backupPrefs = backupPrefs,
-                                syncStatus = syncStatus,
-                                isBackingUp = isBackingUp,
-                                isBusy = isBusy,
-                                isLocalMode = isLocalMode,
-                                onSaleTypeChange = viewModel::setSaleType,
-                                onInvoiceKindChange = viewModel::setInvoiceKind,
-                                onAddCartItem = viewModel::addCartItem,
-                                onUpdateCartItem = viewModel::updateCartItem,
-                                onRemoveCartItem = viewModel::removeCartItem,
-                                onClearCart = viewModel::clearCart,
-                                onCompleteSale = viewModel::completeSale,
-                                onSaveProduct = viewModel::saveProduct,
-                                onDeleteProduct = viewModel::deleteProduct,
-                                onBulkUpdatePrices = viewModel::bulkUpdatePrices,
-                                onAddStarterProducts = viewModel::addStarterProducts,
-                                onSaveCustomerAndSelect = viewModel::saveCustomerAndSelect,
-                                onOpenBackupSettings = { secondaryScreen = SecondaryScreen.BACKUP },
-                                onOpenTeamSync = { showTeamSyncSheet = true },
-                                onPrintCustomerPdf = { cust -> viewModel.printCustomerStatementPdf(context, cust) },
-                                onShareCustomerWhatsapp = viewModel::shareCustomerStatementOnWhatsapp,
-                                onSendCustomerTelegram = viewModel::sendCustomerStatementToTelegram,
-                                onOpenInvoice = { activeReceiptInvoice = it },
-                                onEditInvoice = { editingInvoice = it },
-                                onOpenPayment = { activeReceiptPayment = it }
-                            )
+                            CashierTab.POS -> {
+                                val isBackingUp by viewModel.isBackingUp.collectAsStateWithLifecycle()
+                                PosScreen(
+                                    store = store,
+                                    productsState = productsState,
+                                    customers = customers,
+                                    invoices = invoices,
+                                    payments = payments,
+                                    saleType = saleType,
+                                    invoiceKind = invoiceKind,
+                                    cartItems = cartItems,
+                                    backupPrefs = backupPrefs,
+                                    syncStatus = syncStatus,
+                                    isBackingUp = isBackingUp,
+                                    isBusy = isBusy,
+                                    isLocalMode = isLocalMode,
+                                    onSaleTypeChange = viewModel::setSaleType,
+                                    onInvoiceKindChange = viewModel::setInvoiceKind,
+                                    onAddCartItem = viewModel::addCartItem,
+                                    onUpdateCartItem = viewModel::updateCartItem,
+                                    onRemoveCartItem = viewModel::removeCartItem,
+                                    onClearCart = viewModel::clearCart,
+                                    onCompleteSale = viewModel::completeSale,
+                                    onSaveProduct = viewModel::saveProduct,
+                                    onDeleteProduct = viewModel::deleteProduct,
+                                    onBulkUpdatePrices = viewModel::bulkUpdatePrices,
+                                    onAddStarterProducts = viewModel::addStarterProducts,
+                                    onSaveCustomerAndSelect = viewModel::saveCustomerAndSelect,
+                                    onOpenBackupSettings = { secondaryScreen = SecondaryScreen.BACKUP },
+                                    onOpenTeamSync = { showTeamSyncSheet = true },
+                                    onPrintCustomerPdf = { cust -> viewModel.printCustomerStatementPdf(context, cust) },
+                                    onShareCustomerWhatsapp = viewModel::shareCustomerStatementOnWhatsapp,
+                                    onSendCustomerTelegram = viewModel::sendCustomerStatementToTelegram,
+                                    onOpenInvoice = { activeReceiptInvoice = it },
+                                    onEditInvoice = { editingInvoice = it },
+                                    onOpenPayment = { activeReceiptPayment = it }
+                                )
+                            }
 
-                            CashierTab.CUSTOMERS -> CustomersScreen(
-                                store = store,
-                                customersState = customersState,
-                                invoices = invoices,
-                                payments = payments,
-                                overdueGraceDays = backupPrefs.overdueGraceDays,
-                                onSaveCustomer = viewModel::saveCustomer,
-                                onDeleteCustomer = viewModel::deleteCustomer,
-                                onRecordPartyPayment = viewModel::recordPartyPayment,
-                                onPrintStatementPdf = { cust -> viewModel.printCustomerStatementPdf(context, cust) },
-                                onShareStatementWhatsapp = viewModel::shareCustomerStatementOnWhatsapp,
-                                onSendStatementTelegram = viewModel::sendCustomerStatementToTelegram,
-                                onOpenInvoice = { activeReceiptInvoice = it },
-                                onEditInvoice = { editingInvoice = it },
-                                onOpenPayment = { activeReceiptPayment = it }
-                            )
+                            CashierTab.CUSTOMERS -> {
+                                val overdueReminders by viewModel.overdueRemindersState.collectAsStateWithLifecycle()
+                                CustomersScreen(
+                                    store = store,
+                                    customersState = customersState,
+                                    invoices = invoices,
+                                    payments = payments,
+                                    overdueGraceDays = backupPrefs.overdueGraceDays,
+                                    overdueReminders = overdueReminders,
+                                    onSaveCustomer = viewModel::saveCustomer,
+                                    onDeleteCustomer = viewModel::deleteCustomer,
+                                    onRecordPartyPayment = viewModel::recordPartyPayment,
+                                    onPrintStatementPdf = { cust -> viewModel.printCustomerStatementPdf(context, cust) },
+                                    onShareStatementWhatsapp = viewModel::shareCustomerStatementOnWhatsapp,
+                                    onSendStatementTelegram = viewModel::sendCustomerStatementToTelegram,
+                                    onOpenInvoice = { activeReceiptInvoice = it },
+                                    onEditInvoice = { editingInvoice = it },
+                                    onOpenPayment = { activeReceiptPayment = it }
+                                )
+                            }
 
                             CashierTab.REPORTS -> ReportsScreen(
                                 store = store,
@@ -729,42 +731,45 @@ private fun AuthenticatedCashierApp(
                                 }
                             )
 
-                            CashierTab.SETTINGS -> SettingsScreen(
-                                store = store,
-                                prefs = backupPrefs,
-                                products = products,
-                                userEmail = userEmail,
-                                isLocalMode = isLocalMode,
-                                isBusy = isBusy,
-                                syncStatus = syncStatus,
-                                isJoinedSeller = viewModel.isJoinedSeller,
-                                localBackupsCount = localBackups.size,
-                                onSaveStoreSettings = viewModel::saveStoreSettings,
-                                onUpdatePrefs = viewModel::updateBackupPreferences,
-                                onBulkUpdatePrices = viewModel::bulkUpdatePrices,
-                                onAddStarterProducts = viewModel::addStarterProducts,
-                                onOpenInventory = { secondaryScreen = SecondaryScreen.INVENTORY },
-                                onOpenBackup = { secondaryScreen = SecondaryScreen.BACKUP },
-                                onOpenTeamSync = { showTeamSyncSheet = true },
-                                onOpenLocalBackups = { showLocalBackupsSheet = true },
-                                onOpenDriveRestore = {
-                                    showDriveBackupsSheet = true
-                                    viewModel.loadLatestDriveBackups(20)
-                                },
-                                customersCount = customers.size,
-                                duplicateGroupsCount = duplicateGroupsCount,
-                                onOpenCustomerMaintenance = { showCustomerMaintenanceSheet = true },
-                                onExportPdfToUri = viewModel::exportManualPdfToUri,
-                                onExportExcelToUri = viewModel::exportManualExcelToUri,
-                                onRestoreFromUri = viewModel::restoreFromUri,
-                                onPrintFullBackupPdf = { viewModel.printFullBackupPdf(context) },
-                                onResetReportPeriod = viewModel::resetReportPeriodToNow,
-                                onClearLocalInvoices = viewModel::clearLocalInvoicesOnly,
-                                onRequestSignIn = onRequestSignIn,
-                                onSignOut = {
-                                    signOut(context = context, credentialManager = credentialManager, scope = scope)
-                                }
-                            )
+                            CashierTab.SETTINGS -> {
+                                val duplicateGroupsCount by viewModel.duplicateCustomerGroupsCountState.collectAsStateWithLifecycle()
+                                SettingsScreen(
+                                    store = store,
+                                    prefs = backupPrefs,
+                                    products = products,
+                                    userEmail = userEmail,
+                                    isLocalMode = isLocalMode,
+                                    isBusy = isBusy,
+                                    syncStatus = syncStatus,
+                                    isJoinedSeller = viewModel.isJoinedSeller,
+                                    localBackupsCount = localBackups.size,
+                                    onSaveStoreSettings = viewModel::saveStoreSettings,
+                                    onUpdatePrefs = viewModel::updateBackupPreferences,
+                                    onBulkUpdatePrices = viewModel::bulkUpdatePrices,
+                                    onAddStarterProducts = viewModel::addStarterProducts,
+                                    onOpenInventory = { secondaryScreen = SecondaryScreen.INVENTORY },
+                                    onOpenBackup = { secondaryScreen = SecondaryScreen.BACKUP },
+                                    onOpenTeamSync = { showTeamSyncSheet = true },
+                                    onOpenLocalBackups = { showLocalBackupsSheet = true },
+                                    onOpenDriveRestore = {
+                                        showDriveBackupsSheet = true
+                                        viewModel.loadLatestDriveBackups(20)
+                                    },
+                                    customersCount = customers.size,
+                                    duplicateGroupsCount = duplicateGroupsCount,
+                                    onOpenCustomerMaintenance = { showCustomerMaintenanceSheet = true },
+                                    onExportPdfToUri = viewModel::exportManualPdfToUri,
+                                    onExportExcelToUri = viewModel::exportManualExcelToUri,
+                                    onRestoreFromUri = viewModel::restoreFromUri,
+                                    onPrintFullBackupPdf = { viewModel.printFullBackupPdf(context) },
+                                    onResetReportPeriod = viewModel::resetReportPeriodToNow,
+                                    onClearLocalInvoices = viewModel::clearLocalInvoicesOnly,
+                                    onRequestSignIn = onRequestSignIn,
+                                    onSignOut = {
+                                        signOut(context = context, credentialManager = credentialManager, scope = scope)
+                                    }
+                                )
+                            }
                         }
                     }
                     }
@@ -825,6 +830,8 @@ private fun AuthenticatedCashierApp(
     }
 
     if (showTeamSyncSheet) {
+        val teamInvites by viewModel.teamInvitesState.collectAsStateWithLifecycle()
+        val teamMembers by viewModel.teamMembersState.collectAsStateWithLifecycle()
         TeamSyncSheet(
             syncStatus = syncStatus,
             isLocalMode = isLocalMode,
@@ -860,6 +867,7 @@ private fun AuthenticatedCashierApp(
     }
 
     if (showLocalBackupsSheet) {
+        val isBackingUp by viewModel.isBackingUp.collectAsStateWithLifecycle()
         LocalBackupsManagerSheet(
             backupPrefs = backupPrefs,
             backups = localBackups,
@@ -881,6 +889,9 @@ private fun AuthenticatedCashierApp(
     }
 
     if (showDriveBackupsSheet) {
+        val driveBackups by viewModel.driveBackups.collectAsStateWithLifecycle()
+        val isLoadingDriveBackups by viewModel.isLoadingDriveBackups.collectAsStateWithLifecycle()
+        val driveBackupsError by viewModel.driveBackupsError.collectAsStateWithLifecycle()
         DriveBackupsRestoreSheet(
             backupPrefs = backupPrefs,
             backups = driveBackups,
@@ -905,6 +916,9 @@ private fun AuthenticatedCashierApp(
     }
 
     if (showSmartAssistantSheet) {
+        val smartAssistantViewModel: SmartAssistantViewModel = viewModel()
+        val assistantMessages by smartAssistantViewModel.messages.collectAsStateWithLifecycle()
+        val assistantUiState by smartAssistantViewModel.uiState.collectAsStateWithLifecycle()
         SmartAssistantSheet(
             messages = assistantMessages,
             uiState = assistantUiState,
