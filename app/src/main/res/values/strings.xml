@@ -11,4 +11,5 @@
     <string name="auth_subtitle">إدارة مبيعات الفراخ الحية جملة وقطاعي بحساب دقيق للأوزان والأقفاص ونسخ احتياطي تلقائي بعد كل عملية.</string>
     <string name="mode_retail">قطاعي</string>
     <string name="mode_wholesale">جملة</string>
+    <string name="default_web_client_id" translatable="false"></string>
 </resources>
