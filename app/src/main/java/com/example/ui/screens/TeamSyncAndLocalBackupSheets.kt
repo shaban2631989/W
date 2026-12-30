@@ -1,0 +1,1028 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.AddLink
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.BackupPreferences
+import com.example.data.LocalBackupEntry
+import com.example.data.StoreInvite
+import com.example.data.StoreMember
+import com.example.data.SyncStatusUi
+import com.example.data.formatTimeShort
+import com.example.data.localizeNumber
+import com.example.ui.components.InviteQrDialog
+import com.example.ui.components.StatusChip
+import com.example.ui.components.launchInviteQrScanner
+import com.example.ui.theme.AmberWholesale
+import com.example.ui.theme.DriveAmber
+import com.example.ui.theme.TelegramBlue
+import com.example.ui.theme.WhatsAppGreen
+import java.util.Locale
+
+@Composable
+fun SyncStatusPill(
+    syncStatus: SyncStatusUi,
+    isLocalMode: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val (tint, label, icon) = when {
+        isLocalMode -> Triple(AmberWholesale, "وضع محلي • اضغط للمزامنة/الحساب", Icons.Rounded.CloudOff)
+        syncStatus.syncingNow -> Triple(TelegramBlue, "جاري المزامنة الآن...", Icons.Rounded.Sync)
+        !syncStatus.online && syncStatus.pendingWritesCount > 0 -> Triple(
+            AmberWholesale,
+            "أوفلاين (${localizeNumber(syncStatus.pendingWritesCount)} عملية معلقة)",
+            Icons.Rounded.CloudQueue
+        )
+        !syncStatus.online -> Triple(Color(0xFFDC2626), "بدون إنترنت • بيع أوفلاين متاح", Icons.Rounded.CloudOff)
+        syncStatus.pendingWritesCount > 0 -> Triple(
+            TelegramBlue,
+            "جاري مزامنة ${localizeNumber(syncStatus.pendingWritesCount)} عملية...",
+            Icons.Rounded.Sync
+        )
+        syncStatus.joinedAsSeller -> Triple(
+            WhatsAppGreen,
+            "متزامن (${syncStatus.workspaceStoreName.ifBlank { "فريق المحل" }})",
+            Icons.Rounded.Groups
+        )
+        else -> Triple(WhatsAppGreen, "متصل ومتزامن • فريق متعدد الهواتف", Icons.Rounded.CloudDone)
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50.dp),
+        color = tint.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f)),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .testTag("sync_status_pill")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (syncStatus.syncingNow && !isLocalMode) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    color = tint,
+                    strokeWidth = 2.dp
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = tint,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TeamSyncSheet(
+    syncStatus: SyncStatusUi,
+    isLocalMode: Boolean,
+    isJoinedSeller: Boolean,
+    isBusy: Boolean,
+    userEmail: String,
+    sellerDisplayName: String,
+    invites: List<StoreInvite>,
+    members: List<StoreMember>,
+    onUpdateSellerName: (String) -> Unit,
+    onSyncNow: () -> Unit,
+    onCreateInvite: () -> Unit,
+    onDeactivateInvite: (String) -> Unit,
+    onJoinByCode: (String, String) -> Unit,
+    onLeaveWorkspace: () -> Unit,
+    onRemoveMember: (String) -> Unit,
+    onRequestSignIn: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+
+    var sellerNameField by remember(sellerDisplayName) { mutableStateOf(sellerDisplayName) }
+    var inviteCodeInput by remember { mutableStateOf("") }
+    var joinSellerNameInput by remember(sellerDisplayName) { mutableStateOf(sellerDisplayName) }
+    var copiedNotice by remember { mutableStateOf<String?>(null) }
+    var activeQrInvite by remember { mutableStateOf<StoreInvite?>(null) }
+    var scanNotice by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.Groups,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "المزامنة وفريق العمل (أكثر من هاتف)",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "البيع أوفلاين والمزامنة التلقائية فور توفر الإنترنت",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق")
+                }
+            }
+
+            // Live Network & Pending Writes Card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = when {
+                                    isLocalMode -> "الوضع المحلي (بدون حساب سحابي)"
+                                    syncStatus.online -> "متصل بالإنترنت — المزامنة التلقائية فعّالة"
+                                    else -> "غير متصل بالإنترنت — البيع محفوظ محلياً"
+                                },
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = when {
+                                    isLocalMode -> AmberWholesale
+                                    syncStatus.online -> WhatsAppGreen
+                                    else -> Color(0xFFDC2626)
+                                }
+                            )
+                            Text(
+                                text = if (!isLocalMode) {
+                                    "عمليات معلقة: ${localizeNumber(syncStatus.pendingWritesCount)} • آخر مزامنة: ${formatTimeShort(syncStatus.lastSyncedAtMillis)}"
+                                } else {
+                                    "سجّل الدخول بحساب قوقل لمزامنة البيع مع الهواتف الأخرى"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (!isLocalMode) {
+                            OutlinedButton(
+                                onClick = onSyncNow,
+                                enabled = !syncStatus.syncingNow,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("team_sync_now_button")
+                            ) {
+                                if (syncStatus.syncingNow) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("مزامنة الآن")
+                                }
+                            }
+                        }
+                    }
+                    if (userEmail.isNotBlank()) {
+                        Text(
+                            text = "الحساب: $userEmail",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (isLocalMode) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = AmberWholesale.copy(alpha = 0.1f),
+                    border = BorderStroke(1.dp, AmberWholesale.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "لتشغيل البيع المشترك والمزامنة التلقائية بين أكثر من هاتف، يرجى تسجيل الدخول بحساب قوقل على كل هاتف ثم ربطهم بكود المحل.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Button(
+                            onClick = {
+                                onDismiss()
+                                onRequestSignIn()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("team_sync_sign_in_button")
+                        ) {
+                            Icon(Icons.Rounded.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("تسجيل الدخول بحساب قوقل")
+                        }
+                    }
+                }
+            } else {
+                // Seller Name Card
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "اسم البائع على هذا الهاتف",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = sellerNameField,
+                                onValueChange = { sellerNameField = it },
+                                label = { Text("اسم البائع (يظهر في الفواتير)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = { onUpdateSellerName(sellerNameField.trim()) },
+                                enabled = sellerNameField.trim().isNotBlank(),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("حفظ")
+                            }
+                        }
+                    }
+                }
+
+                if (isJoinedSeller) {
+                    // Joined seller banner
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Storefront, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "أنت متصل كبائع في محل: ${syncStatus.workspaceStoreName.ifBlank { "فريق المحل" }}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Text(
+                                text = "كل فواتيرك وسنداتك تتزامن تلقائياً مع صاحب المحل وبقية الهواتف.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = onLeaveWorkspace,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("leave_workspace_button")
+                            ) {
+                                Text("العودة إلى متجري الخاص")
+                            }
+                        }
+                    }
+                } else {
+                    // Owner invites & team members
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = "دعوة بائعين آخرين لمحلك",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                    Text(
+                                        text = "أنشئ كوداً أو اعرض الباركود ليمسحه البائع بهاتفه فوراً",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Button(
+                                    onClick = onCreateInvite,
+                                    enabled = !isBusy,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("create_invite_code_button")
+                                ) {
+                                    Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("كود دعوة")
+                                }
+                            }
+
+                            val latestActiveInvite = invites.firstOrNull { it.active }
+                            if (latestActiveInvite != null) {
+                                Button(
+                                    onClick = { activeQrInvite = latestActiveInvite },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = TelegramBlue.copy(alpha = 0.14f),
+                                        contentColor = TelegramBlue
+                                    ),
+                                    border = BorderStroke(1.dp, TelegramBlue.copy(alpha = 0.45f)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("open_latest_invite_qr_button")
+                                ) {
+                                    Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "عرض باركود الدعوة السريعة (${latestActiveInvite.inviteCode})",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            copiedNotice?.let { msg ->
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WhatsAppGreen
+                                )
+                            }
+
+                            if (invites.isEmpty()) {
+                                Text(
+                                    text = "لا توجد أكواد دعوة منشأة بعد.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                invites.take(5).forEach { inv ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    text = inv.inviteCode,
+                                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                    color = if (inv.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = if (inv.active) "فعّال • جاهز للربط" else "موقوف",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (inv.active) WhatsAppGreen else MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                            if (inv.active) {
+                                                IconButton(
+                                                    onClick = { activeQrInvite = inv },
+                                                    modifier = Modifier.testTag("show_invite_qr_${inv.inviteCode}")
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.QrCode2,
+                                                        contentDescription = "عرض باركود الكود ${inv.inviteCode}",
+                                                        tint = TelegramBlue
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    clipboard.setText(AnnotatedString(inv.inviteCode))
+                                                    copiedNotice = "تم نسخ الكود: ${inv.inviteCode}"
+                                                }
+                                            ) {
+                                                Icon(Icons.Rounded.ContentCopy, contentDescription = "نسخ الكود")
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    val text = "كود الانضمام للعمل معي على تطبيق كاشير بلس للدواجن (${inv.storeName}): ${inv.inviteCode}"
+                                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_TEXT, text)
+                                                    }
+                                                    runCatching {
+                                                        context.startActivity(Intent.createChooser(intent, "مشاركة كود الدعوة"))
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(Icons.Rounded.Share, contentDescription = "مشاركة الكود")
+                                            }
+                                            if (inv.active) {
+                                                TextButton(
+                                                    onClick = { onDeactivateInvite(inv.inviteCode) },
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                ) {
+                                                    Text("إيقاف", color = MaterialTheme.colorScheme.error)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Active Team Members List
+                    if (members.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "أعضاء الفريق المتصلين (${localizeNumber(members.size)})",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                )
+                                members.forEach { m ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = m.displayName.ifBlank { m.email.ifBlank { "بائع" } },
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                            if (m.email.isNotBlank()) {
+                                                Text(
+                                                    text = m.email,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        StatusChip(
+                                            text = if (m.isStoreOwnerRole()) "المالك" else "بائع",
+                                            tint = if (m.isStoreOwnerRole()) MaterialTheme.colorScheme.primary else TelegramBlue,
+                                            containerColor = if (m.isStoreOwnerRole()) MaterialTheme.colorScheme.primaryContainer else TelegramBlue.copy(alpha = 0.14f)
+                                        )
+                                        if (!m.isStoreOwnerRole()) {
+                                            IconButton(onClick = { onRemoveMember(m.uid) }) {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "إزالة ${m.displayName}",
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Join Another Store Workspace
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.AddLink, contentDescription = null, tint = TelegramBlue)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "الانضمام إلى محل آخر بكود أو باركود",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    scanNotice = null
+                                    launchInviteQrScanner(
+                                        context = context,
+                                        onCodeScanned = { code ->
+                                            inviteCodeInput = code
+                                            scanNotice = "تم مسح الكود ($code) — جاري الانضمام..." to false
+                                            onJoinByCode(code, joinSellerNameInput.trim())
+                                        },
+                                        onError = { errMsg ->
+                                            scanNotice = errMsg to true
+                                        }
+                                    )
+                                },
+                                enabled = !isBusy,
+                                colors = ButtonDefaults.buttonColors(containerColor = WhatsAppGreen),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("scan_invite_qr_button")
+                            ) {
+                                Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("مسح باركود الدعوة (QR)", fontWeight = FontWeight.Bold)
+                            }
+                            scanNotice?.let { (msg, isError) ->
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (isError) MaterialTheme.colorScheme.error else WhatsAppGreen
+                                )
+                            }
+                            OutlinedTextField(
+                                value = inviteCodeInput,
+                                onValueChange = {
+                                    inviteCodeInput = it.uppercase(Locale.US).filter { ch -> ch.isLetterOrDigit() }.take(8)
+                                },
+                                label = { Text("كود الدعوة (٨ أحرف/أرقام)") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("join_invite_code_input")
+                            )
+                            OutlinedTextField(
+                                value = joinSellerNameInput,
+                                onValueChange = { joinSellerNameInput = it },
+                                label = { Text("اسمك كبائع داخل المحل") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    onJoinByCode(inviteCodeInput.trim(), joinSellerNameInput.trim())
+                                },
+                                enabled = !isBusy && inviteCodeInput.trim().length >= 6,
+                                colors = ButtonDefaults.buttonColors(containerColor = TelegramBlue),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("join_workspace_button")
+                            ) {
+                                Text("انضمام الآن ومزامنة البيانات")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    activeQrInvite?.let { invite ->
+        InviteQrDialog(
+            invite = invite,
+            onDismiss = { activeQrInvite = null }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LocalBackupsManagerSheet(
+    backupPrefs: BackupPreferences,
+    backups: List<LocalBackupEntry>,
+    isBackingUp: Boolean,
+    isBusy: Boolean,
+    onToggleLocalAuto: (Boolean) -> Unit,
+    onToggleIncludePdfExcel: (Boolean) -> Unit,
+    onPickLocalFolder: (Uri) -> Unit,
+    onRunBackupNow: () -> Unit,
+    onRestoreBackup: (LocalBackupEntry) -> Unit,
+    onShareFile: (String) -> Unit,
+    onDeleteBackup: (LocalBackupEntry) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+    var confirmingRestore by remember { mutableStateOf<LocalBackupEntry?>(null) }
+
+    val localFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(uri, flags)
+            }
+            onPickLocalFolder(uri)
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DriveAmber.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = DriveAmber)
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "النسخ المحلي التلقائي على الهاتف",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "يحتفظ بآخر ٣٠ نسخة تلقائياً بدون إنترنت • آخر نسخة: ${formatTimeShort(backupPrefs.localLastBackupAt)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق")
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleLocalAuto(!backupPrefs.localAutoEnabled) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("نسخ محلي تلقائي بعد كل عملية", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
+                            Text("يحفظ لقطة JSON قابلة للاستعادة الفورية في أي وقت", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = backupPrefs.localAutoEnabled, onCheckedChange = onToggleLocalAuto)
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleIncludePdfExcel(!backupPrefs.localIncludePdfExcel) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("إرفاق ملفات PDF و Excel مع النسخة المحلية", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
+                            Text("حفظ نسخة مقروءة للمراجعة والطباعة حتى بدون نت", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = backupPrefs.localIncludePdfExcel, onCheckedChange = onToggleIncludePdfExcel)
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { localFolderLauncher.launch(null) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("pick_local_folder_button")
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (backupPrefs.isLocalFolderConfigured) backupPrefs.localFolderName else "مجلد إضافي بالهاتف",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = onRunBackupNow,
+                            enabled = !isBackingUp,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("local_backup_now_button")
+                        ) {
+                            if (isBackingUp) {
+                                CircularProgressIndicator(Modifier.size(16.dp), Color.White, strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("نسخ محلي الآن")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "النسخ المحلية المحفوظة (${localizeNumber(backups.size)})",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+            )
+
+            if (backups.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "لم تُحفظ نسخ محلية بعد — ستُنشأ تلقائياً بعد أول فاتورة أو اضغط «نسخ محلي الآن».",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(backups, key = { it.timestampKey }) { entry ->
+                        val kb = (entry.totalSizeBytes / 1024L).coerceAtLeast(1L)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = "نسخة ${formatTimeShort(entry.createdAtMillis)}",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                        Text(
+                                            text = "${entry.timestampKey} • الحجم $kb ك.ب",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { onDeleteBackup(entry) }) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "حذف النسخة",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (!entry.jsonFilePath.isNullOrBlank()) {
+                                        Button(
+                                            onClick = { confirmingRestore = entry },
+                                            enabled = !isBusy,
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            modifier = Modifier
+                                                .weight(1.2f)
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("استعادة", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                    entry.pdfFilePath?.let { path ->
+                                        OutlinedButton(
+                                            onClick = { onShareFile(path) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(3.dp))
+                                            Text("PDF", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                    entry.excelFilePath?.let { path ->
+                                        OutlinedButton(
+                                            onClick = { onShareFile(path) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(3.dp))
+                                            Text("Excel", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                    entry.receiptPdfFilePath?.let { path ->
+                                        OutlinedButton(
+                                            onClick = { onShareFile(path) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(3.dp))
+                                            Text("إيصال", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    confirmingRestore?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmingRestore = null },
+            title = { Text("تأكيد استعادة النسخة المحلية") },
+            text = {
+                Text("سيتم استعادة الأصناف والعملاء والموردين والفواتير من نسخة (${formatTimeShort(target.createdAtMillis)}). هل تريد المتابعة؟")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmingRestore = null
+                        onRestoreBackup(target)
+                    }
+                ) {
+                    Text("استعادة الآن")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingRestore = null }) {
+                    Text("إلغاء")
+                }
+            }
+        )
+    }
+}

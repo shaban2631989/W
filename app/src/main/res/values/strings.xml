@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">كاشير بلس</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_pos">الكاشير</string>
+    <string name="nav_inventory">المخزون</string>
+    <string name="nav_customers">العملاء</string>
+    <string name="nav_reports">التقارير</string>
+    <string name="nav_backup">النسخ</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="sign_in_google">تسجيل الدخول بحساب قوقل</string>
+    <string name="auth_subtitle">إدارة مبيعات الفراخ الحية جملة وقطاعي بحساب دقيق للأوزان والأقفاص ونسخ احتياطي تلقائي بعد كل عملية.</string>
+    <string name="mode_retail">قطاعي</string>
+    <string name="mode_wholesale">جملة</string>
+</resources>

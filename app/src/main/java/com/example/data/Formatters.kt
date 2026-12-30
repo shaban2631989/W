@@ -1,0 +1,180 @@
+package com.example.data
+
+import com.google.firebase.Timestamp
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToLong
+
+private val westernSymbols = DecimalFormatSymbols(Locale.US)
+private val moneyFormat = DecimalFormat("#,##0.##", westernSymbols)
+private val weightFormat = DecimalFormat("#,##0.###", westernSymbols)
+private val intFormat = DecimalFormat("#,##0", westernSymbols)
+
+fun localizeNumber(input: Any?): String {
+    val str = input?.toString() ?: ""
+    val arabicDigits = charArrayOf('٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩')
+    val sb = StringBuilder(str.length)
+    for (element in str) {
+        if (element in '0'..'9') {
+            sb.append(arabicDigits[element - '0'])
+        } else {
+            sb.append(element)
+        }
+    }
+    return sb.toString()
+}
+
+fun roundMoney(value: Double): Double = (value * 100.0).roundToLong() / 100.0
+fun roundWeight(value: Double): Double = (value * 1000.0).roundToLong() / 1000.0
+
+fun formatMoney(value: Double, currency: String = "ج.م"): String {
+    val formattedNum = localizeNumber(moneyFormat.format(roundMoney(value)))
+    return "$formattedNum $currency"
+}
+
+fun formatNumber(value: Double): String = localizeNumber(moneyFormat.format(roundMoney(value)))
+
+fun formatWeight(kg: Double): String {
+    val formattedNum = localizeNumber(weightFormat.format(roundWeight(kg)))
+    return "$formattedNum كجم"
+}
+
+fun formatInt(value: Long): String = localizeNumber(intFormat.format(value))
+
+fun formatDateTime(timestamp: Timestamp?): String {
+    val date = timestamp?.toDate() ?: return "الآن"
+    val fmt = SimpleDateFormat("yyyy/MM/dd • hh:mm a", Locale("ar"))
+    return localizeNumber(fmt.format(date))
+}
+
+fun formatTimeShort(millis: Long): String {
+    if (millis <= 0L) return "لم يتم بعد"
+    val fmt = SimpleDateFormat("MM/dd hh:mm a", Locale("ar"))
+    return localizeNumber(fmt.format(Date(millis)))
+}
+
+fun formatFileStamp(millis: Long = System.currentTimeMillis()): String {
+    val fmt = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+    return fmt.format(Date(millis))
+}
+
+fun formatBalanceStatus(debtBalance: Double, currency: String = "ج.م"): String = when {
+    debtBalance > 0.01 -> "عليه: ${formatMoney(debtBalance, currency)}"
+    debtBalance < -0.01 -> "له عندنا: ${formatMoney(kotlin.math.abs(debtBalance), currency)}"
+    else -> "خالص ✓"
+}
+
+fun buildInvoiceReceiptText(invoice: Invoice, store: StoreSettings): String {
+    val kind = invoice.invoiceKindEnum()
+    val partyLabel = if (kind == InvoiceKind.PURCHASE) "المورد" else "العميل"
+    val sb = StringBuilder()
+    sb.appendLine("🐓 *${store.storeName}*")
+    if (store.phone.isNotBlank()) sb.appendLine("📞 ${localizeNumber(store.phone)}")
+    sb.appendLine("━━━━━━━━━━━━━━━━")
+    sb.appendLine("🧾 *${kind.labelAr}* رقم: ${localizeNumber(invoice.invoiceNumber)}")
+    sb.appendLine("📌 النوع: ${invoice.saleTypeEnum().labelAr}")
+    sb.appendLine("👤 $partyLabel: ${invoice.customerName}")
+    if (invoice.sellerName.isNotBlank()) {
+        sb.appendLine("🧑‍💼 البائع: ${invoice.sellerName}")
+    }
+    sb.appendLine("💳 الدفع: ${invoice.paymentEnum().labelAr}")
+    sb.appendLine("🕒 الوقت: ${formatDateTime(invoice.createdAt)}")
+    if (invoice.statusEnum() == InvoiceStatus.VOIDED) {
+        sb.appendLine("⚠️ *الحالة: فاتورة ملغاة*")
+    }
+    sb.appendLine("━━━━━━━━━━━━━━━━")
+    invoice.items.forEachIndexed { idx, item ->
+        sb.appendLine("${localizeNumber(idx + 1)}. *${item.productName}*")
+        val details = buildList {
+            if (item.birdCount > 0) add("${localizeNumber(item.birdCount)} فرخة")
+            if (item.crateCount > 0) {
+                add("${localizeNumber(item.crateCount)} قفص")
+                add("قائم ${localizeNumber(weightFormat.format(item.grossWeightKg))}")
+                add("فارغ ${localizeNumber(weightFormat.format(item.tareWeightKg))}")
+            }
+            add("صافي *${localizeNumber(weightFormat.format(item.netWeightKg))} كجم*")
+        }.joinToString(" | ")
+        sb.appendLine("   $details")
+        val unitPriceStr = localizeNumber(moneyFormat.format(item.pricePerKg))
+        val netWtStr = localizeNumber(weightFormat.format(item.netWeightKg))
+        sb.appendLine("   $unitPriceStr × $netWtStr = *${formatMoney(item.lineTotal, store.currency)}*")
+    }
+    sb.appendLine("━━━━━━━━━━━━━━━━")
+    sb.appendLine("🔢 إجمالي الطيور: ${localizeNumber(invoice.totalBirds)}")
+    sb.appendLine("⚖️ إجمالي الصافي: ${formatWeight(invoice.totalNetKg)}")
+    if (invoice.discount > 0.0) {
+        sb.appendLine("🏷️ الخصم: ${formatMoney(invoice.discount, store.currency)}")
+    }
+    sb.appendLine("💰 *الإجمالي: ${formatMoney(invoice.totalAmount, store.currency)}*")
+    sb.appendLine("✅ المدفوع: ${formatMoney(invoice.paidAmount, store.currency)}")
+    if (invoice.remainingAmount > 0.0) {
+        sb.appendLine("⏳ *المتبقي (آجل): ${formatMoney(invoice.remainingAmount, store.currency)}*")
+    }
+    if (invoice.customerId.isNotBlank() || invoice.previousDebt != 0.0 || invoice.oldDebtPaid > 0.0) {
+        sb.appendLine("📌 الرصيد السابق: ${formatBalanceStatus(invoice.previousDebt, store.currency)}")
+        if (invoice.oldDebtPaid > 0.0) {
+            sb.appendLine("💵 المسدد من السابق: ${formatMoney(invoice.oldDebtPaid, store.currency)}")
+            sb.appendLine("💰 *إجمالي المدفوع (الفاتورة + السابق): ${formatMoney(invoice.totalCollected(), store.currency)}*")
+        }
+        sb.appendLine("💳 *صافي الحساب بعد الفاتورة: ${formatBalanceStatus(invoice.totalDebtAfter(), store.currency)}*")
+    }
+    if (invoice.notes.isNotBlank()) {
+        sb.appendLine("📝 ملاحظة: ${invoice.notes}")
+    }
+    sb.appendLine("━━━━━━━━━━━━━━━━")
+    sb.append("نسخة احتياطية تلقائية • تطبيق كاشير بلس")
+    return sb.toString()
+}
+
+fun buildCustomerStatementText(customer: Customer, store: StoreSettings): String {
+    return buildString {
+        appendLine("🐓 *${store.storeName}*")
+        appendLine("كشف حساب مختصر")
+        appendLine("━━━━━━━━━━━━━━━━")
+        appendLine("👤 الاسم: ${customer.name}")
+        appendLine("🏷️ التصنيف: ${customer.typeEnum().labelAr}")
+        appendLine("🛒 إجمالي التعاملات: ${formatMoney(customer.totalPurchases, store.currency)}")
+        when {
+            customer.debtBalance > 0.01 ->
+                appendLine("⏳ *الرصيد المستحق عليه (لنا): ${formatMoney(customer.debtBalance, store.currency)}*")
+            customer.debtBalance < -0.01 ->
+                appendLine("💼 *الرصيد المستحق له (عندنا): ${formatMoney(kotlin.math.abs(customer.debtBalance), store.currency)}*")
+            else ->
+                appendLine("✅ الحساب خالص ولا توجد أرصدة معلقة.")
+        }
+        appendLine("━━━━━━━━━━━━━━━━")
+        append("شكراً لتعاملكم معنا.")
+    }
+}
+
+fun buildFullSummaryText(
+    store: StoreSettings,
+    productsCount: Int,
+    customersCount: Int,
+    invoices: List<Invoice>,
+    expenses: List<Expense>,
+    triggerEvent: String
+): String {
+    val activeInvoices = invoices.filter { it.statusEnum() == InvoiceStatus.COMPLETED }
+    val saleInvoices = activeInvoices.filter { it.invoiceKindEnum() == InvoiceKind.SALE }
+    val purchaseInvoices = activeInvoices.filter { it.invoiceKindEnum() == InvoiceKind.PURCHASE }
+    val totalSales = saleInvoices.sumOf { it.totalAmount }
+    val totalPurchases = purchaseInvoices.sumOf { it.totalAmount }
+    val totalWeight = saleInvoices.sumOf { it.totalNetKg }
+    val totalExpenses = expenses.sumOf { it.amount }
+    return buildString {
+        appendLine("🛡️ *نسخة احتياطية شاملة — ${store.storeName}*")
+        appendLine("⚡ الحدث: $triggerEvent")
+        appendLine("🕒 ${localizeNumber(SimpleDateFormat("yyyy/MM/dd hh:mm a", Locale("ar")).format(Date()))}")
+        appendLine("━━━━━━━━━━━━━━━━")
+        appendLine("📦 عدد الأصناف: ${localizeNumber(productsCount)}")
+        appendLine("👥 التجار والعملاء والموردون: ${localizeNumber(customersCount)}")
+        appendLine("🧾 فواتير البيع: ${localizeNumber(saleInvoices.size)} (${formatMoney(totalSales, store.currency)})")
+        appendLine("📥 فواتير الشراء: ${localizeNumber(purchaseInvoices.size)} (${formatMoney(totalPurchases, store.currency)})")
+        appendLine("⚖️ إجمالي الوزن المباع: ${formatWeight(totalWeight)}")
+        appendLine("💸 إجمالي المصروفات/النافق: ${formatMoney(totalExpenses, store.currency)}")
+    }
+}

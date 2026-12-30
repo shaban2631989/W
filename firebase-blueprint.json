@@ -1,0 +1,204 @@
+{
+  "entities": {
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Shop profile and weighing defaults for the live poultry store",
+      "type": "object",
+      "properties": {
+        "storeName": { "type": "string", "description": "Display name of the poultry shop" },
+        "phone": { "type": "string", "description": "Contact phone number" },
+        "currency": { "type": "string", "description": "Currency symbol (e.g. ج.م, ر.س)" },
+        "defaultCrateWeightKg": { "type": "number", "description": "Default empty crate tare weight in kg" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["storeName", "currency", "defaultCrateWeightKg", "createdAt", "updatedAt"]
+    },
+    "PoultryProduct": {
+      "title": "PoultryProduct",
+      "description": "Live poultry type with wholesale/retail pricing and live inventory",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["WHITE", "SASSO", "BALADI", "DUCK", "MOTHERS", "CHICKS", "OTHER"] },
+        "retailPricePerKg": { "type": "number" },
+        "wholesalePricePerKg": { "type": "number" },
+        "costPerKg": { "type": "number" },
+        "stockBirds": { "type": "integer" },
+        "stockKg": { "type": "number" },
+        "lowStockBirds": { "type": "integer" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "retailPricePerKg", "wholesalePricePerKg", "costPerKg", "stockBirds", "stockKg", "lowStockBirds", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Retail customer or wholesale poultry merchant ledger entry",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "customerType": { "type": "string", "enum": ["RETAIL", "WHOLESALE", "SUPPLIER"] },
+        "debtBalance": { "type": "number", "description": "Positive = customer owes store, Negative = store owes supplier" },
+        "totalPurchases": { "type": "number" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "customerType", "debtBalance", "totalPurchases", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Wholesale or retail live poultry sale or purchase invoice with crate tare calculations",
+      "type": "object",
+      "properties": {
+        "invoiceNumber": { "type": "string" },
+        "invoiceKind": { "type": "string", "enum": ["SALE", "PURCHASE"] },
+        "saleType": { "type": "string", "enum": ["RETAIL", "WHOLESALE"] },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "TRANSFER", "CREDIT"] },
+        "status": { "type": "string", "enum": ["COMPLETED", "VOIDED"] },
+        "items": { "type": "array", "description": "Line items (1..50)" },
+        "totalBirds": { "type": "integer" },
+        "totalGrossKg": { "type": "number" },
+        "totalTareKg": { "type": "number" },
+        "totalNetKg": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "remainingAmount": { "type": "number" },
+        "previousDebt": { "type": "number", "description": "Customer old balance snapshot before this invoice" },
+        "oldDebtPaid": { "type": "number", "description": "Amount paid toward previous customer balance along with this invoice" },
+        "estimatedCost": { "type": "number" },
+        "sellerUid": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["invoiceNumber", "saleType", "customerName", "paymentMethod", "status", "items", "totalBirds", "totalGrossKg", "totalTareKg", "totalNetKg", "subtotal", "discount", "totalAmount", "paidAmount", "remainingAmount", "estimatedCost", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Operational expense or poultry mortality loss record",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["FEED", "WAGES", "ELECTRICITY", "TRANSPORT", "MORTALITY", "OTHER"] },
+        "amount": { "type": "number" },
+        "mortalityBirds": { "type": "integer" },
+        "mortalityKg": { "type": "number" },
+        "sellerUid": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "amount", "mortalityBirds", "mortalityKg", "createdAt", "updatedAt"]
+    },
+    "CustomerPayment": {
+      "title": "CustomerPayment",
+      "description": "Debt repayment received from a customer or payout made to a supplier",
+      "type": "object",
+      "properties": {
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "TRANSFER"] },
+        "paymentKind": { "type": "string", "enum": ["COLLECTION", "SUPPLIER_PAYOUT"] },
+        "sellerUid": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerId", "customerName", "amount", "paymentMethod", "createdAt"]
+    },
+    "BackupLog": {
+      "title": "BackupLog",
+      "description": "Audit log of automatic and manual backups across Local, Google Drive, Telegram, and WhatsApp",
+      "type": "object",
+      "properties": {
+        "channel": { "type": "string", "enum": ["GDRIVE", "TELEGRAM", "WHATSAPP", "CLOUD", "LOCAL"] },
+        "status": { "type": "string", "enum": ["SUCCESS", "FAILED", "TRIGGERED"] },
+        "triggerEvent": { "type": "string" },
+        "summary": { "type": "string" },
+        "errorMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["channel", "status", "triggerEvent", "summary", "createdAt"]
+    },
+    "StoreInvite": {
+      "title": "StoreInvite",
+      "description": "Shared workspace invite code enabling multi-phone seller sync",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "storeName": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "storeName", "inviteCode", "active", "createdAt", "updatedAt"]
+    },
+    "StoreMember": {
+      "title": "StoreMember",
+      "description": "Authorized team seller member within a store workspace",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "SELLER"] },
+        "inviteCode": { "type": "string" },
+        "active": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "inviteCode", "active", "joinedAt"]
+    }
+  },
+  "firestore": {
+    "/store_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/StoreInvite" },
+      "description": "Invite codes for joining a multi-phone store workspace"
+    },
+    "/users/{userId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/StoreMember" },
+      "description": "Sellers authorized to operate in the store workspace"
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "User shop settings document (store)"
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/PoultryProduct" },
+      "description": "Live poultry inventory catalog"
+    },
+    "/users/{userId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Wholesale merchants and retail customers"
+    },
+    "/users/{userId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Completed and voided live poultry sale/purchase invoices"
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Daily shop expenses and mortality losses"
+    },
+    "/users/{userId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/CustomerPayment" },
+      "description": "Customer debt settlement payments"
+    },
+    "/users/{userId}/backup_logs/{logId}": {
+      "schema": { "$ref": "#/entities/BackupLog" },
+      "description": "Backup execution audit logs"
+    }
+  }
+}

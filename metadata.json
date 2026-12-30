@@ -1,0 +1,6 @@
+{
+  "name": "كاشير بلس",
+  "description": "تطبيق كاشير ونقطة بيع احترافي للفراخ الحية (جملة وقطاعي) مع حساب الأوزان والأقفاص ونسخ احتياطي تلقائي بعد كل عملية عبر قوقل درايف وواتساب وتيليجرام.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
