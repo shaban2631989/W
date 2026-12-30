@@ -29,6 +29,7 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -37,7 +38,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
 import java.util.UUID
 
@@ -149,6 +152,20 @@ class SmartAssistantViewModel : ViewModel() {
         _uiState.value = AssistantUiState.Idle
     }
 
+    private suspend fun probeAppCheckTokenDiagnostic(): String? {
+        return try {
+            withTimeoutOrNull(4_000L) {
+                val tokenResult = FirebaseAppCheck.getInstance().getAppCheckToken(false).await()
+                val token = tokenResult.token
+                if (token.isBlank()) "token=empty" else "token_len=${token.length}"
+            } ?: "token_timeout"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            "token_err=${e.message?.trim()?.take(100) ?: e.javaClass.simpleName}"
+        }
+    }
+
     fun askQuestion(
         question: String,
         store: StoreSettings,
@@ -240,11 +257,14 @@ class SmartAssistantViewModel : ViewModel() {
                 val raw = e.message.orEmpty().lowercase()
                 val msg = when {
                     "app check" in raw || "403" in raw || "unauthenticated" in raw || "permission" in raw -> {
+                        val tokenDiagnostic = probeAppCheckTokenDiagnostic()
                         val detail = e.message?.trim()?.take(140)?.takeIf { it.isNotBlank() }
-                        if (detail != null) {
-                            "تم رفض التحقق الأمني (App Check). تأكد من تحديث التطبيق لأحدث نسخة أو تفعيل التحقق في Firebase.\n($detail)"
-                        } else {
-                            "تم رفض التحقق الأمني (App Check). تأكد من فتح النسخة المربوطة بـ Firebase أو تسجيل رمز التطوير في Firebase."
+                        buildString {
+                            append("تم رفض التحقق الأمني (App Check). تأكد من تحديث التطبيق لأحدث نسخة أو تفعيل التحقق في Firebase.")
+                            if (detail != null) append("\n($detail)")
+                            append("\n[المزود: $appCheckActiveProviderLabel")
+                            if (!tokenDiagnostic.isNullOrBlank()) append(" • $tokenDiagnostic")
+                            append("]")
                         }
                     }
                     "default firebaseapp is not initialized" in raw ->
