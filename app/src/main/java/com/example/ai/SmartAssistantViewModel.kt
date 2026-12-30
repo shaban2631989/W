@@ -239,8 +239,14 @@ class SmartAssistantViewModel : ViewModel() {
                 Log.e(TAG, "Assistant generation failed", e)
                 val raw = e.message.orEmpty().lowercase()
                 val msg = when {
-                    "app check" in raw || "403" in raw || "unauthenticated" in raw || "permission" in raw ->
-                        "تم رفض التحقق الأمني (App Check). تأكد من فتح النسخة المربوطة بـ Firebase أو تسجيل رمز التطوير في Firebase."
+                    "app check" in raw || "403" in raw || "unauthenticated" in raw || "permission" in raw -> {
+                        val detail = e.message?.trim()?.take(140)?.takeIf { it.isNotBlank() }
+                        if (detail != null) {
+                            "تم رفض التحقق الأمني (App Check). تأكد من تحديث التطبيق لأحدث نسخة أو تفعيل التحقق في Firebase.\n($detail)"
+                        } else {
+                            "تم رفض التحقق الأمني (App Check). تأكد من فتح النسخة المربوطة بـ Firebase أو تسجيل رمز التطوير في Firebase."
+                        }
+                    }
                     "default firebaseapp is not initialized" in raw ->
                         "هذه النسخة المثبتة من التطبيق تم بناؤها بدون ملف إعدادات Firebase (google-services.json)، لذلك لا يعمل المساعد الذكي فيها. حمّل أحدث نسخة APK مباشرة من AI Studio أو أضف الملف عند البناء على GitHub."
                     "unable to resolve host" in raw || "network" in raw || "timeout" in raw || "failed to connect" in raw ->
