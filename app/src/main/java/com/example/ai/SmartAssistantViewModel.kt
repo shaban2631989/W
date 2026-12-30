@@ -1,8 +1,11 @@
 package com.example.ai
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.auth.FirebaseInitResult
+import com.example.auth.ensureFirebaseInitializedWithDiagnostics
 import com.example.data.Customer
 import com.example.data.Expense
 import com.example.data.Invoice
@@ -153,13 +156,38 @@ class SmartAssistantViewModel : ViewModel() {
         customers: List<Customer>,
         invoices: List<Invoice>,
         expenses: List<Expense>,
-        payments: List<CustomerPayment>
+        payments: List<CustomerPayment>,
+        context: Context? = null
     ) {
         val cleanQuestion = question.trim()
         if (cleanQuestion.isEmpty()) return
 
         _messages.value = _messages.value + AssistantChatMessage(isUser = true, text = cleanQuestion)
         _uiState.value = AssistantUiState.Loading
+
+        if (context != null) {
+            when (val initResult = ensureFirebaseInitializedWithDiagnostics(context)) {
+                is FirebaseInitResult.Ready -> configureAppCheck(context, null)
+                is FirebaseInitResult.MissingConfig -> {
+                    _messages.value = _messages.value + AssistantChatMessage(
+                        isUser = false,
+                        text = initResult.message,
+                        isError = true
+                    )
+                    _uiState.value = AssistantUiState.Error(initResult.message)
+                    return
+                }
+                is FirebaseInitResult.Failed -> {
+                    _messages.value = _messages.value + AssistantChatMessage(
+                        isUser = false,
+                        text = initResult.message,
+                        isError = true
+                    )
+                    _uiState.value = AssistantUiState.Error(initResult.message)
+                    return
+                }
+            }
+        }
 
         val contextSnapshot = buildStoreDataContext(
             store = store,
@@ -214,7 +242,7 @@ class SmartAssistantViewModel : ViewModel() {
                     "app check" in raw || "403" in raw || "unauthenticated" in raw || "permission" in raw ->
                         "تم رفض التحقق الأمني (App Check). تأكد من فتح النسخة المربوطة بـ Firebase أو تسجيل رمز التطوير في Firebase."
                     "default firebaseapp is not initialized" in raw ->
-                        "خدمة Firebase غير مهيأة في هذه النسخة."
+                        "هذه النسخة المثبتة من التطبيق تم بناؤها بدون ملف إعدادات Firebase (google-services.json)، لذلك لا يعمل المساعد الذكي فيها. حمّل أحدث نسخة APK مباشرة من AI Studio أو أضف الملف عند البناء على GitHub."
                     "unable to resolve host" in raw || "network" in raw || "timeout" in raw || "failed to connect" in raw ->
                         "لا يوجد اتصال بالإنترنت حالياً. يرجى الاتصال والمحاولة مرة أخرى."
                     "429" in raw || "quota" in raw || "resource_exhausted" in raw ->

@@ -808,7 +808,8 @@ private fun AuthenticatedCashierApp(
                     customers = customers,
                     invoices = invoices,
                     expenses = expenses,
-                    payments = payments
+                    payments = payments,
+                    context = context.applicationContext
                 )
             },
             onClearChat = smartAssistantViewModel::clearConversation,

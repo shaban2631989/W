@@ -18,6 +18,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -28,6 +29,70 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
+sealed interface FirebaseInitResult {
+    data object Ready : FirebaseInitResult
+    data class MissingConfig(val message: String) : FirebaseInitResult
+    data class Failed(val message: String) : FirebaseInitResult
+}
+
+private fun readStringResource(context: Context, name: String): String? {
+    val resId = context.resources.getIdentifier(name, "string", context.packageName)
+    if (resId == 0) return null
+    return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
+}
+
+fun ensureFirebaseInitializedWithDiagnostics(context: Context): FirebaseInitResult {
+    val appContext = context.applicationContext
+    return try {
+        if (FirebaseApp.getApps(appContext).isNotEmpty()) {
+            return FirebaseInitResult.Ready
+        }
+        val initialized = FirebaseApp.initializeApp(appContext)
+        if (initialized != null || FirebaseApp.getApps(appContext).isNotEmpty()) {
+            return FirebaseInitResult.Ready
+        }
+
+        // Fallback: look up Firebase resources directly in appContext.packageName in case
+        // StringResourceValueReader resolved an unexpected package name on certain devices/ROMs.
+        val appId = readStringResource(appContext, "google_app_id")
+        val apiKey = readStringResource(appContext, "google_api_key")
+        if (appId == null || apiKey == null) {
+            Log.e(
+                "Auth",
+                "Firebase resources missing in APK (pkg=${appContext.packageName}, hasAppId=${appId != null}, hasApiKey=${apiKey != null})"
+            )
+            return FirebaseInitResult.MissingConfig(
+                "هذه النسخة المثبتة من التطبيق تم بناؤها بدون ملف إعدادات Firebase (google-services.json)، لذلك لن يعمل تسجيل الدخول أو المساعد الذكي فيها. حمّل أحدث نسخة APK مباشرة من AI Studio أو أضف الملف عند البناء على GitHub."
+            )
+        }
+
+        val optionsBuilder = FirebaseOptions.Builder()
+            .setApplicationId(appId)
+            .setApiKey(apiKey)
+        readStringResource(appContext, "project_id")?.let(optionsBuilder::setProjectId)
+        readStringResource(appContext, "gcm_defaultSenderId")?.let(optionsBuilder::setGcmSenderId)
+        readStringResource(appContext, "google_storage_bucket")?.let(optionsBuilder::setStorageBucket)
+        readStringResource(appContext, "firebase_database_url")?.let(optionsBuilder::setDatabaseUrl)
+
+        val fallbackApp = FirebaseApp.initializeApp(appContext, optionsBuilder.build())
+        if (fallbackApp != null || FirebaseApp.getApps(appContext).isNotEmpty()) {
+            Log.i("Auth", "Firebase initialized via explicit package resource lookup.")
+            FirebaseInitResult.Ready
+        } else {
+            FirebaseInitResult.Failed(
+                "تعذر تهيئة خدمات Firebase على هذا الجهاز رغم وجود الإعدادات."
+            )
+        }
+    } catch (t: Throwable) {
+        if (t is CancellationException) throw t
+        Log.e("Auth", "Firebase initialization failed", t)
+        val detail = t.localizedMessage?.takeIf { it.isNotBlank() } ?: t::class.java.simpleName
+        FirebaseInitResult.Failed(
+            "تعذر تهيئة خدمات Firebase ($detail). تأكد من تثبيت أحدث نسخة APK."
+        )
+    }
+}
+
 tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
@@ -35,16 +100,7 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 }
 
 fun ensureFirebaseInitialized(context: Context): Boolean {
-    return try {
-        if (FirebaseApp.getApps(context.applicationContext).isNotEmpty()) {
-            true
-        } else {
-            FirebaseApp.initializeApp(context.applicationContext) != null
-        }
-    } catch (e: Exception) {
-        Log.e("Auth", "Firebase initialization failed", e)
-        false
-    }
+    return ensureFirebaseInitializedWithDiagnostics(context) is FirebaseInitResult.Ready
 }
 
 fun safeFirebaseAuth(context: Context): FirebaseAuth? {
@@ -115,8 +171,19 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
-    val firebaseAuth = safeFirebaseAuth(context) ?: run {
-        onAuthError("خدمات Firebase غير مهيأة في هذه النسخة من التطبيق. تأكد من تضمين ملف الإعدادات الصحيح أو تابع بدون حساب.")
+    when (val initResult = ensureFirebaseInitializedWithDiagnostics(context)) {
+        is FirebaseInitResult.Ready -> Unit
+        is FirebaseInitResult.MissingConfig -> {
+            onAuthError(initResult.message)
+            return
+        }
+        is FirebaseInitResult.Failed -> {
+            onAuthError(initResult.message)
+            return
+        }
+    }
+    val firebaseAuth = runCatching { Firebase.auth }.getOrNull() ?: run {
+        onAuthError("تعذر الوصول إلى خدمة تسجيل الدخول في Firebase.")
         return
     }
     val activity = context.findActivity() ?: run {
