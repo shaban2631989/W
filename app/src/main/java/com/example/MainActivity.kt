@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -14,11 +15,15 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Assessment
@@ -46,6 +51,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,6 +62,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -93,6 +100,10 @@ import com.example.ui.BackupFileFormat
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.example.data.AppThemeMode
 import com.example.ui.CashierViewModel
+import com.example.ui.LocalIsTvDevice
+import com.example.ui.LocalIsWideScreen
+import com.example.ui.isTelevisionDevice
+import com.example.ui.tvFocusRing
 import com.example.ui.components.BulkPriceEditorSheet
 import com.example.ui.components.FloatingQuickToolsOverlay
 import com.example.ui.components.InvoiceReceiptSheet
@@ -350,12 +361,26 @@ private fun AuthenticatedCashierApp(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 700.dp
+    val isTv = remember(context) { isTelevisionDevice(context) }
 
-        Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWideScreen = isTv || maxWidth >= 600.dp
+        val isLargeScreen = isTv || maxWidth >= 960.dp
+        val useRail = isWideScreen
+        val contentMaxWidth = when {
+            secondaryScreen == SecondaryScreen.NONE && (currentTab == CashierTab.POS || currentTab == CashierTab.HOME) -> 1480.dp
+            else -> 1120.dp
+        }
+        val tvOuterPaddingH = if (isTv) 28.dp else 0.dp
+        val tvOuterPaddingV = if (isTv) 16.dp else 0.dp
+
+        CompositionLocalProvider(
+            LocalIsTvDevice provides isTv,
+            LocalIsWideScreen provides isWideScreen
+        ) {
+            Scaffold(
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = {
                 SnackbarHost(snackbarHostState) { data ->
                     Snackbar(
                         snackbarData = data,
@@ -403,10 +428,41 @@ private fun AuthenticatedCashierApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .padding(horizontal = tvOuterPaddingH, vertical = tvOuterPaddingV)
             ) {
                 if (useRail) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
+                        header = if (isLargeScreen) {
+                            {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MaterialTheme.colorScheme.primary),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PointOfSale,
+                                            contentDescription = stringResource(R.string.app_name),
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.app_name),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        } else null,
                         modifier = Modifier.fillMaxHeight()
                     ) {
                         CashierTab.entries.forEach { tab ->
@@ -430,13 +486,26 @@ private fun AuthenticatedCashierApp(
                                         maxLines = 1
                                     )
                                 },
-                                modifier = Modifier.testTag(tab.tag)
+                                modifier = Modifier
+                                    .tvFocusRing(RoundedCornerShape(16.dp))
+                                    .testTag(tab.tag)
                             )
                         }
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .widthIn(max = contentMaxWidth)
+                            .fillMaxWidth()
+                    ) {
                     if (secondaryScreen != SecondaryScreen.NONE) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             Surface(
@@ -451,7 +520,9 @@ private fun AuthenticatedCashierApp(
                                 ) {
                                     IconButton(
                                         onClick = { secondaryScreen = SecondaryScreen.NONE },
-                                        modifier = Modifier.testTag("secondary_back_button")
+                                        modifier = Modifier
+                                            .tvFocusRing(RoundedCornerShape(12.dp))
+                                            .testTag("secondary_back_button")
                                     ) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -689,11 +760,14 @@ private fun AuthenticatedCashierApp(
                             )
                         }
                     }
+                    }
                 }
             }
         }
+        }
 
-        FloatingQuickToolsOverlay(
+        if (!isTv) {
+            FloatingQuickToolsOverlay(
             isDarkTheme = isDarkTheme,
             sideDockToolsJson = backupPrefs.sideDockToolsJson,
             onUpdateSideDockToolsJson = { json ->
@@ -740,6 +814,7 @@ private fun AuthenticatedCashierApp(
                 }
             }
         )
+        }
     }
 
     if (showTeamSyncSheet) {

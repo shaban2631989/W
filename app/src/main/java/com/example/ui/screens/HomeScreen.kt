@@ -112,6 +112,7 @@ import com.example.data.SyncStatusUi
 import com.example.data.formatBalanceStatus
 import com.example.data.localizeNumber
 import com.example.data.matchesSearch
+import com.example.ui.LocalIsWideScreen
 import com.example.ui.components.AppSearchField
 import com.example.ui.components.BulkPriceEditorSheet
 import com.example.ui.theme.AmberWholesale
@@ -433,6 +434,68 @@ fun HomeScreen(
             .map { (id, title, _) -> homeActionOptionFor(id).copy(defaultTitle = title) }
     }
 
+    val isWideScreen = LocalIsWideScreen.current
+
+    if (isWideScreen) {
+        WideHomeCashierDashboard(
+            store = store,
+            isLocalMode = isLocalMode,
+            syncStatus = syncStatus,
+            isDark = isDark,
+            period = period,
+            onPeriodChange = { period = it },
+            products = products,
+            customers = customers,
+            filteredInvoices = filteredInvoices,
+            completedSales = completedSales,
+            filteredPayments = filteredPayments,
+            filteredExpenses = filteredExpenses,
+            totalSales = totalSales,
+            totalReceipts = totalReceipts,
+            totalExpenses = totalExpenses,
+            netProfit = netProfit,
+            marginPct = marginPct,
+            totalReceivables = totalReceivables,
+            totalSupplierOwed = totalSupplierOwed,
+            totalBirds = totalBirds,
+            lowStockCount = lowStockCount,
+            overdueCount = overdueOnly.size,
+            overdueTotalAmount = overdueTotalAmount,
+            dueSoonCount = dueSoonOnly.size,
+            onOpenGlobalSearch = { showGlobalSearch = true },
+            onOpenPos = onOpenPos,
+            onOpenInvoicesList = { showInvoicesSheet = true },
+            onOpenReceiptVoucher = {
+                editingExpense = null
+                voucherInitialKind = VoucherKind.RECEIPT
+                voucherInitialCustomerId = null
+                showVoucherSheet = true
+            },
+            onOpenPaymentVoucher = {
+                editingExpense = null
+                voucherInitialKind = VoucherKind.PAYMENT
+                showVoucherSheet = true
+            },
+            onOpenInventory = onOpenInventory,
+            onOpenCustomers = onOpenCustomers,
+            onOpenReports = onOpenReports,
+            onOpenBulkPrices = { showBulkPriceSheet = true },
+            onOpenCustomerPdfPicker = { showCustomerPdfPicker = true },
+            onOpenNotes = { showNotesSheet = true },
+            onOpenOverdue = { showOverdueSheet = true },
+            onOpenBackup = onOpenBackup,
+            onOpenTeamSync = onOpenTeamSync,
+            onOpenSettings = onOpenSettings,
+            onPrintPeriodPdf = {
+                onPrintPeriodPdf("تقرير ${period.label}", completedInvoices, filteredExpenses)
+            },
+            onToggleTheme = onToggleTheme,
+            onOpenInvoice = onOpenInvoice,
+            onOpenPayment = onOpenPayment,
+            onOpenExpense = onOpenExpense,
+            modifier = modifier
+        )
+    } else {
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -1459,6 +1522,7 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
 
     // ---- Modals & Dialogs ----
