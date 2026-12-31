@@ -10,6 +10,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.backupDataStore by preferencesDataStore(name = "cashier_backup_prefs")
 
@@ -59,6 +61,7 @@ data class BackupPreferences(
     val telegramChatId: String = "",
     val telegramSendDocument: Boolean = true,
     val telegramLastBackupAt: Long = 0L,
+    val telegramSentBackupsJson: String = "",
     val whatsappAutoOpenOnSale: Boolean = false,
     val whatsappBackupPhone: String = "",
     val whatsappCloudEnabled: Boolean = false,
@@ -138,6 +141,7 @@ class BackupSettingsStore(private val context: Context) {
         val TG_CHAT_ID = stringPreferencesKey("tg_chat_id")
         val TG_SEND_DOC = booleanPreferencesKey("tg_send_doc")
         val TG_LAST = longPreferencesKey("tg_last_backup_at")
+        val TG_SENT_BACKUPS_JSON = stringPreferencesKey("tg_sent_backups_json")
 
         val WA_AUTO_OPEN = booleanPreferencesKey("wa_auto_open")
         val WA_PHONE = stringPreferencesKey("wa_backup_phone")
@@ -195,6 +199,7 @@ class BackupSettingsStore(private val context: Context) {
             telegramChatId = prefs[Keys.TG_CHAT_ID] ?: "",
             telegramSendDocument = prefs[Keys.TG_SEND_DOC] ?: true,
             telegramLastBackupAt = prefs[Keys.TG_LAST] ?: 0L,
+            telegramSentBackupsJson = prefs[Keys.TG_SENT_BACKUPS_JSON] ?: "",
             whatsappAutoOpenOnSale = prefs[Keys.WA_AUTO_OPEN] ?: false,
             whatsappBackupPhone = prefs[Keys.WA_PHONE] ?: "",
             whatsappCloudEnabled = prefs[Keys.WA_CLOUD_ENABLED] ?: false,
@@ -254,6 +259,7 @@ class BackupSettingsStore(private val context: Context) {
             prefs[Keys.TG_CHAT_ID] = updated.telegramChatId.trim()
             prefs[Keys.TG_SEND_DOC] = updated.telegramSendDocument
             prefs[Keys.TG_LAST] = updated.telegramLastBackupAt
+            prefs[Keys.TG_SENT_BACKUPS_JSON] = updated.telegramSentBackupsJson.take(24000)
             prefs[Keys.WA_AUTO_OPEN] = updated.whatsappAutoOpenOnSale
             prefs[Keys.WA_PHONE] = updated.whatsappBackupPhone.trim()
             prefs[Keys.WA_CLOUD_ENABLED] = updated.whatsappCloudEnabled
@@ -296,5 +302,49 @@ class BackupSettingsStore(private val context: Context) {
                 BackupChannel.CLOUD -> Unit
             }
         }
+    }
+
+    suspend fun recordTelegramSentBackup(entry: TelegramBackupEntry, maxEntries: Int = 30) {
+        context.backupDataStore.edit { prefs ->
+            val current = decodeTelegramSentBackups(prefs[Keys.TG_SENT_BACKUPS_JSON].orEmpty())
+            val merged = (listOf(entry) + current.filterNot { it.fileId == entry.fileId })
+                .sortedByDescending { it.dateMillis }
+                .take(maxEntries.coerceIn(1, 50))
+            val arr = JSONArray()
+            merged.forEach { e ->
+                arr.put(JSONObject().apply {
+                    put("fileId", e.fileId)
+                    put("fileName", e.fileName)
+                    put("chatId", e.chatId)
+                    put("dateMillis", e.dateMillis)
+                    put("sizeBytes", e.sizeBytes)
+                })
+            }
+            prefs[Keys.TG_SENT_BACKUPS_JSON] = arr.toString().take(24000)
+        }
+    }
+
+    fun decodeTelegramSentBackups(rawJson: String): List<TelegramBackupEntry> {
+        if (rawJson.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(rawJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val fileId = obj.optString("fileId").trim()
+                    val fileName = obj.optString("fileName").trim()
+                    if (fileId.isBlank() || fileName.isBlank()) continue
+                    add(
+                        TelegramBackupEntry(
+                            fileId = fileId,
+                            fileName = fileName,
+                            chatId = obj.optString("chatId"),
+                            dateMillis = obj.optLong("dateMillis", 0L),
+                            sizeBytes = obj.optLong("sizeBytes", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 }

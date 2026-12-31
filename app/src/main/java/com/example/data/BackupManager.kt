@@ -609,7 +609,7 @@ class BackupManager(private val context: Context) {
         chatId: String,
         file: File,
         caption: String
-    ): Result<Unit> = withContext(Dispatchers.IO) {
+    ): Result<TelegramBackupEntry?> = withContext(Dispatchers.IO) {
         try {
             val cleanToken = botToken.trim()
             val cleanChatId = chatId.trim()
@@ -630,10 +630,26 @@ class BackupManager(private val context: Context) {
                 .post(multipart)
                 .build()
             httpClient.newCall(request).execute().use { resp ->
+                val rawBody = resp.body?.string().orEmpty()
                 if (resp.isSuccessful) {
-                    Result.success(Unit)
+                    val entry = runCatching {
+                        val root = JSONObject(rawBody)
+                        val result = root.optJSONObject("result")
+                        val doc = result?.optJSONObject("document")
+                        val fileId = doc?.optString("file_id").orEmpty().trim()
+                        if (fileId.isBlank()) null else TelegramBackupEntry(
+                            fileId = fileId,
+                            fileName = doc?.optString("file_name").orEmpty().ifBlank { file.name },
+                            chatId = result?.optJSONObject("chat")?.optLong("id")?.toString().orEmpty().ifBlank { cleanChatId },
+                            dateMillis = (result?.optLong("date", 0L) ?: 0L).let {
+                                if (it > 0L) it * 1000L else System.currentTimeMillis()
+                            },
+                            sizeBytes = doc?.optLong("file_size", file.length()) ?: file.length()
+                        )
+                    }.getOrNull()
+                    Result.success(entry)
                 } else {
-                    val err = resp.body?.string().orEmpty().take(200)
+                    val err = rawBody.take(200)
                     Result.failure(IllegalStateException("HTTP ${resp.code}: $err"))
                 }
             }
@@ -829,6 +845,10 @@ class BackupManager(private val context: Context) {
             val request = Request.Builder().url(url).get().build()
             httpClient.newCall(request).execute().use { resp ->
                 val rawBody = resp.body?.string().orEmpty()
+                if (resp.code == 409) {
+                    // Webhook active on this bot — getUpdates is unavailable, rely on saved sent backups.
+                    return@withContext Result.success(emptyList())
+                }
                 if (!resp.isSuccessful) {
                     return@withContext Result.failure(
                         IllegalStateException("تعذر الاتصال ببوت تيليجرام (HTTP ${resp.code})")
@@ -840,7 +860,8 @@ class BackupManager(private val context: Context) {
                     return@withContext Result.failure(IllegalStateException(desc))
                 }
                 val results = root.optJSONArray("result") ?: JSONArray()
-                val entries = mutableListOf<TelegramBackupEntry>()
+                val matchedEntries = mutableListOf<TelegramBackupEntry>()
+                val allBotEntries = mutableListOf<TelegramBackupEntry>()
                 val seenIds = mutableSetOf<String>()
                 for (i in 0 until results.length()) {
                     val update = results.optJSONObject(i) ?: continue
@@ -854,26 +875,31 @@ class BackupManager(private val context: Context) {
                     val fileName = doc.optString("file_name").trim()
                     if (fileId.isBlank() || fileName.isBlank()) continue
                     if (!isSupportedBackupFileName(fileName)) continue
+                    if (!seenIds.add(fileId)) continue
                     val chatObj = msg.optJSONObject("chat")
                     val msgChatId = chatObj?.optLong("id")?.toString().orEmpty()
                     val msgChatUser = chatObj?.optString("username").orEmpty()
+                    val entry = TelegramBackupEntry(
+                        fileId = fileId,
+                        fileName = fileName,
+                        chatId = msgChatId,
+                        dateMillis = msg.optLong("date", 0L) * 1000L,
+                        sizeBytes = doc.optLong("file_size", 0L)
+                    )
+                    allBotEntries.add(entry)
                     val matchesChat = cleanChatId.isBlank() ||
                         msgChatId == cleanChatId ||
                         (msgChatUser.isNotBlank() && "@$msgChatUser".equals(cleanChatId, ignoreCase = true))
-                    if (!matchesChat) continue
-                    if (!seenIds.add(fileId)) continue
-                    entries.add(
-                        TelegramBackupEntry(
-                            fileId = fileId,
-                            fileName = fileName,
-                            chatId = msgChatId,
-                            dateMillis = msg.optLong("date", 0L) * 1000L,
-                            sizeBytes = doc.optLong("file_size", 0L)
-                        )
-                    )
+                    if (matchesChat) {
+                        matchedEntries.add(entry)
+                    }
                 }
+                val chosen = if (matchedEntries.isNotEmpty()) matchedEntries else allBotEntries
                 Result.success(
-                    entries.sortedByDescending { it.dateMillis }.take(limit.coerceIn(1, 50))
+                    chosen.sortedWith(
+                        compareByDescending<TelegramBackupEntry> { it.dateMillis }
+                            .thenBy { driveFormatPriority(it.fileName) }
+                    ).take(limit.coerceIn(1, 50))
                 )
             }
         } catch (e: CancellationException) {

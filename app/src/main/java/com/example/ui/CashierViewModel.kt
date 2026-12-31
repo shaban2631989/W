@@ -1591,11 +1591,15 @@ class CashierViewModel(
     fun loadLatestTelegramBackups(limit: Int = 20) {
         viewModelScope.launch {
             val prefs = backupSettingsStore.getCurrent()
+            val savedSent = backupSettingsStore.decodeTelegramSentBackups(prefs.telegramSentBackupsJson)
             if (prefs.telegramBotToken.isBlank()) {
-                _telegramBackups.value = emptyList()
+                _telegramBackups.value = savedSent
                 _telegramBackupsError.value = null
                 _isLoadingTelegramBackups.value = false
                 return@launch
+            }
+            if (savedSent.isNotEmpty()) {
+                _telegramBackups.value = savedSent.take(limit)
             }
             _isLoadingTelegramBackups.value = true
             _telegramBackupsError.value = null
@@ -1604,12 +1608,31 @@ class CashierViewModel(
                 chatId = prefs.telegramChatId,
                 limit = limit
             )
-            res.onSuccess { list ->
-                _telegramBackups.value = list
+            res.onSuccess { incoming ->
+                val merged = (incoming + savedSent)
+                    .distinctBy { it.fileId }
+                    .sortedWith(
+                        compareByDescending<TelegramBackupEntry> { it.dateMillis }
+                            .thenBy {
+                                when (it.fileName.substringAfterLast('.', "").lowercase()) {
+                                    "json" -> 0
+                                    "xlsx" -> 1
+                                    "pdf" -> 2
+                                    else -> 3
+                                }
+                            }
+                    )
+                    .take(limit.coerceIn(1, 50))
+                _telegramBackups.value = merged
                 _telegramBackupsError.value = null
             }.onFailure { err ->
-                _telegramBackups.value = emptyList()
-                _telegramBackupsError.value = err.message ?: "تعذر جلب الملفات من بوت تيليجرام."
+                if (savedSent.isNotEmpty()) {
+                    _telegramBackups.value = savedSent.take(limit)
+                    _telegramBackupsError.value = null
+                } else {
+                    _telegramBackups.value = emptyList()
+                    _telegramBackupsError.value = err.message ?: "تعذر جلب الملفات من بوت تيليجرام."
+                }
             }
             _isLoadingTelegramBackups.value = false
         }
@@ -2192,7 +2215,13 @@ class CashierViewModel(
                                 file = doc,
                                 caption = if (doc == docsToSend.first()) summaryText else "ملف نسخة احتياطية: ${doc.name}"
                             )
-                            tgDocRes.onSuccess { okCount++ }.onFailure { lastErr = it.message.orEmpty() }
+                            tgDocRes.onSuccess { entry ->
+                                okCount++
+                                val isFullBackupDoc = !doc.name.startsWith("invoice_") && !doc.name.startsWith("receipt_")
+                                if (entry != null && isFullBackupDoc) {
+                                    backupSettingsStore.recordTelegramSentBackup(entry)
+                                }
+                            }.onFailure { lastErr = it.message.orEmpty() }
                         }
                         if (okCount > 0) {
                             backupSettingsStore.markLastBackup(BackupChannel.TELEGRAM, System.currentTimeMillis())

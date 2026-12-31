@@ -194,9 +194,19 @@ fun MessagingRestoreSheet(
                             .heightIn(min = 48.dp)
                             .testTag("messaging_restore_refresh_telegram_button")
                     ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = TelegramBlue, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("جلب من البوت")
+                        if (isLoadingTelegram) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = TelegramBlue
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("جاري الفحص...")
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = TelegramBlue, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("جلب من البوت")
+                        }
                     }
                 }
             }
@@ -299,7 +309,7 @@ fun MessagingRestoreSheet(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "لا توجد ملفات نسخ واردة للبوت حالياً. أرسل أو أعد توجيه ملف النسخة إلى البوت ثم اضغط «جلب من البوت»، أو اختر الملف المحفوظ من جهازك.",
+                                text = "أي نسخة جديدة يرسلها التطبيق للبوت ستُحفظ وتظهر هنا تلقائياً للاسترجاع بضغطة واحدة.\n\nأما إن كانت النسخة قديمة (أُرسلت قبل هذا التحديث): فافتح تيليجرام وأعد توجيه رسالة الملف إلى نفس البوت ثم اضغط «جلب من البوت»، أو احفظ الملف على هاتفك واختره من الزر الأزرق بالأعلى.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(12.dp)
