@@ -164,7 +164,10 @@ class MainActivity : ComponentActivity() {
             val prefs by prefsStore.preferencesFlow.collectAsStateWithLifecycle(initialValue = BackupPreferences())
             CashierTheme(
                 themeMode = prefs.themeModeEnum(),
-                accentPreset = prefs.accentPresetEnum()
+                accentPreset = prefs.accentPresetEnum(),
+                customBackgroundHex = prefs.customBackgroundColorHex,
+                customSurfaceHex = prefs.customSurfaceColorHex,
+                customButtonHex = prefs.customButtonColorHex
             ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -373,6 +376,7 @@ private fun AuthenticatedCashierApp(
             LocalIsWideScreen provides isWideScreen
         ) {
             Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = {
                 SnackbarHost(snackbarHostState) { data ->
@@ -387,7 +391,8 @@ private fun AuthenticatedCashierApp(
                 if (!useRail && secondaryScreen == SecondaryScreen.NONE) {
                     NavigationBar(
                         windowInsets = WindowInsets.navigationBars,
-                        containerColor = MaterialTheme.colorScheme.surface
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        tonalElevation = 0.dp
                     ) {
                         CashierTab.entries.forEach { tab ->
                             val selected = currentTab == tab
@@ -426,7 +431,7 @@ private fun AuthenticatedCashierApp(
             ) {
                 if (useRail) {
                     NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
                         header = if (isLargeScreen) {
                             {
                                 Column(

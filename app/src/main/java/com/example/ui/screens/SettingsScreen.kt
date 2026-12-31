@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -106,9 +107,14 @@ import com.example.data.formatDateTime
 import com.example.data.formatFileStamp
 import com.example.data.localizeNumber
 import com.example.ui.components.BulkPriceEditorSheet
+import com.example.ui.components.CustomThemeColorsSheet
 import com.example.ui.theme.AmberWholesale
+import com.example.ui.theme.CardWhite
+import com.example.ui.theme.DarkCanvas
+import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DriveAmber
 import com.example.ui.theme.TelegramBlue
+import com.example.ui.theme.WarmCanvas
 import com.example.ui.theme.WhatsAppGreen
 
 @Composable
@@ -173,9 +179,17 @@ fun SettingsScreen(
     }
 
     var showBulkPriceSheet by remember { mutableStateOf(false) }
+    var showCustomColorsSheet by remember { mutableStateOf(false) }
     var showResetPeriodDialog by remember { mutableStateOf(false) }
     var showClearInvoicesDialog by remember { mutableStateOf(false) }
     var showStarterProductsDialog by remember { mutableStateOf(false) }
+
+    val systemDark = isSystemInDarkTheme()
+    val isDarkPreview = when (prefs.themeModeEnum()) {
+        AppThemeMode.SYSTEM -> systemDark
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    }
 
     val exportPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
@@ -556,6 +570,90 @@ fun SettingsScreen(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                                 maxLines = 1
                             )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                val hasCustomColors = prefs.customBackgroundColorHex != 0L ||
+                    prefs.customSurfaceColorHex != 0L ||
+                    prefs.customButtonColorHex != 0L
+                val previewBgColor = if (prefs.customBackgroundColorHex != 0L) {
+                    Color(prefs.customBackgroundColorHex)
+                } else {
+                    if (isDarkPreview) DarkCanvas else WarmCanvas
+                }
+                val previewSurfaceColor = if (prefs.customSurfaceColorHex != 0L) {
+                    Color(prefs.customSurfaceColorHex)
+                } else {
+                    if (isDarkPreview) DarkSurface else CardWhite
+                }
+                val previewButtonColor = if (prefs.customButtonColorHex != 0L) {
+                    Color(prefs.customButtonColorHex)
+                } else {
+                    Color(activeAccent.hexColor)
+                }
+                OutlinedButton(
+                    onClick = { showCustomColorsSheet = true },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        width = if (hasCustomColors) 1.5.dp else 1.dp,
+                        color = if (hasCustomColors) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .testTag("settings_customize_theme_colors_button")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Palette,
+                                    contentDescription = "تعديل الألوان",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "تعديل ألوان الخلفية والقوائم والأزرار",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (hasCustomColors) "ألوان مخصصة مفعّلة • اضغط للتعديل أو الاستعادة" else "اختر لوناً مستقلاً لكل عنصر",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (hasCustomColors) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(previewBgColor, previewSurfaceColor, previewButtonColor).forEach { dotColor ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                )
+                            }
                         }
                     }
                 }
@@ -1066,6 +1164,30 @@ fun SettingsScreen(
                 onBulkUpdatePrices(updated) { showBulkPriceSheet = false }
             },
             onDismiss = { showBulkPriceSheet = false }
+        )
+    }
+
+    if (showCustomColorsSheet) {
+        val defaultBg = if (isDarkPreview) DarkCanvas else WarmCanvas
+        val defaultSurface = if (isDarkPreview) DarkSurface else CardWhite
+        val defaultButton = Color(prefs.accentPresetEnum().hexColor)
+        CustomThemeColorsSheet(
+            currentBackgroundHex = prefs.customBackgroundColorHex,
+            currentSurfaceHex = prefs.customSurfaceColorHex,
+            currentButtonHex = prefs.customButtonColorHex,
+            defaultBackgroundColor = defaultBg,
+            defaultSurfaceColor = defaultSurface,
+            defaultButtonColor = defaultButton,
+            onApply = { bgHex, surfHex, btnHex ->
+                onUpdatePrefs {
+                    it.copy(
+                        customBackgroundColorHex = bgHex,
+                        customSurfaceColorHex = surfHex,
+                        customButtonColorHex = btnHex
+                    )
+                }
+            },
+            onDismiss = { showCustomColorsSheet = false }
         )
     }
 

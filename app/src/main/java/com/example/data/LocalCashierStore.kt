@@ -538,7 +538,7 @@ class LocalCashierStore(private val context: Context) {
             phone = customer.phone.trim().take(30),
             customerType = CustomerType.fromRaw(customer.customerType).name,
             debtBalance = roundMoney(
-                (existing?.debtBalance ?: customer.debtBalance).coerceIn(-100_000_000.0, 100_000_000.0)
+                customer.debtBalance.coerceIn(-100_000_000.0, 100_000_000.0)
             ),
             totalPurchases = roundMoney(
                 (existing?.totalPurchases ?: customer.totalPurchases).coerceAtLeast(0.0)

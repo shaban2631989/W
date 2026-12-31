@@ -311,7 +311,7 @@ fun AppSearchField(
         value = value,
         onValueChange = onValueChange,
         placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
         trailingIcon = if (value.isNotEmpty()) {
             {
                 IconButton(onClick = { onValueChange("") }) {
@@ -1305,23 +1305,21 @@ fun CustomerEditorSheet(
                 }
             }
 
-            if (existing == null) {
-                val balanceLabel = if (type == CustomerType.SUPPLIER) {
-                    "رصيد مستحق للمورد (له عندنا - اختياري $currency)"
-                } else {
-                    "رصيد آجل سابق (عليه لنا - اختياري $currency)"
-                }
-                OutlinedTextField(
-                    value = openingDebt,
-                    onValueChange = { openingDebt = it },
-                    label = { Text(balanceLabel) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("customer_opening_debt_input")
-                )
+            val balanceLabel = if (type == CustomerType.SUPPLIER) {
+                "رصيد مستحق للمورد (له عندنا - اختياري $currency)"
+            } else {
+                "رصيد آجل سابق (عليه لنا - اختياري $currency)"
             }
+            OutlinedTextField(
+                value = openingDebt,
+                onValueChange = { openingDebt = it },
+                label = { Text(balanceLabel) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("customer_opening_debt_input")
+            )
 
             OutlinedTextField(
                 value = notes,
@@ -1340,7 +1338,7 @@ fun CustomerEditorSheet(
                             name = name.trim(),
                             phone = phone.trim(),
                             customerType = type.name,
-                            debtBalance = if (existing == null) initialBalance else existing.debtBalance,
+                            debtBalance = initialBalance,
                             notes = notes.trim()
                         )
                     )

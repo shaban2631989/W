@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -33,13 +35,16 @@ import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,8 +66,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -89,7 +94,6 @@ import com.example.data.formatWeight
 import com.example.data.localizeNumber
 import com.example.data.matchesSearch
 import com.example.data.parseNumberInput
-import com.example.ui.components.AppSearchField
 import com.example.ui.components.CustomerEditorSheet
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MetricPillCard
@@ -133,6 +137,8 @@ fun CustomersScreen(
 ) {
     var filter by remember { mutableStateOf(CustomerFilter.ALL) }
     var searchQuery by remember { mutableStateOf("") }
+    var showSearchField by remember { mutableStateOf(false) }
+    var showFilterDropdown by remember { mutableStateOf(false) }
     var showAddSheet by remember { mutableStateOf(false) }
     var addInitialType by remember { mutableStateOf(CustomerType.WHOLESALE) }
     var editingCustomer by remember { mutableStateOf<Customer?>(null) }
@@ -174,102 +180,227 @@ fun CustomersScreen(
         Triple(collect, paySuppliers, suppliers)
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp)
     ) {
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("العملاء والتجار والموردون", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "حسابات الجملة والقطاعي والموردين والاستيراد من جهات الاتصال",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Button(
-                onClick = {
-                    addInitialType = if (filter == CustomerFilter.SUPPLIER || filter == CustomerFilter.SUPPLIER_DEBT) {
-                        CustomerType.SUPPLIER
-                    } else {
-                        CustomerType.WHOLESALE
-                    }
-                    showAddSheet = true
-                },
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("add_customer_button")
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("إضافة")
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            MetricPillCard(
-                label = "لنا عند العملاء",
-                value = formatMoney(totalToCollect, store.currency),
-                icon = Icons.Rounded.AccountBalanceWallet,
-                tint = MaterialTheme.colorScheme.error,
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-                modifier = Modifier.weight(1f)
-            )
-            MetricPillCard(
-                label = "علينا للموردين ($suppliersCount)",
-                value = formatMoney(totalToPaySuppliers, store.currency),
-                icon = Icons.Rounded.Groups,
-                tint = SupplierTeal,
-                containerColor = SupplierTealContainer,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        AppSearchField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = "ابحث بالاسم أو رقم الهاتف أو الملاحظات...",
-            testTag = "customers_search_input"
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .fillMaxSize()
+                .padding(horizontal = 14.dp)
         ) {
-            CustomerFilter.entries.forEach { f ->
-                val labelText = if (f == CustomerFilter.OVERDUE && overdueCount > 0) {
-                    "${f.label} ($overdueCount)"
-                } else {
-                    f.label
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("العملاء والتجار والموردون", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "حسابات الجملة والقطاعي والموردين والاستيراد من جهات الاتصال",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                FilterChip(
-                    selected = filter == f,
-                    onClick = { filter = f },
-                    label = { Text(labelText, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
             }
-        }
 
-        Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!showSearchField && searchQuery.isBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { showSearchField = true }
+                            .testTag("toggle_search_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Search,
+                                contentDescription = "بحث",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text(
+                                "ابحث بالاسم أو الهاتف...",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.Search,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = {
+                                searchQuery = ""
+                                showSearchField = false
+                            }) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "إغلاق البحث",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .testTag("customers_search_input")
+                    )
+                }
+
+                Box {
+                    val activeFilterLabel = if (filter == CustomerFilter.OVERDUE && overdueCount > 0) {
+                        "${filter.label} ($overdueCount)"
+                    } else {
+                        filter.label
+                    }
+                    OutlinedButton(
+                        onClick = { showFilterDropdown = true },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("filter_dropdown_button")
+                    ) {
+                        Text(
+                            text = activeFilterLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1
+                        )
+                        Icon(
+                            Icons.Rounded.ArrowDropDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showFilterDropdown,
+                        onDismissRequest = { showFilterDropdown = false }
+                    ) {
+                        CustomerFilter.entries.forEach { f ->
+                            val isSelected = filter == f
+                            val labelText = if (f == CustomerFilter.OVERDUE && overdueCount > 0) {
+                                "${f.label} ($overdueCount)"
+                            } else {
+                                f.label
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = labelText,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                },
+                                leadingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    filter = f
+                                    showFilterDropdown = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (!showSearchField && searchQuery.isBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "لنا عند العملاء",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = formatMoney(totalToCollect, store.currency),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SupplierTealContainer.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, SupplierTeal.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "علينا للموردين",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = formatMoney(totalToPaySuppliers, store.currency),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = SupplierTeal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
 
         when (customersState) {
             is UiState.Loading -> Box(
@@ -300,7 +431,7 @@ fun CustomersScreen(
                 } else {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        contentPadding = PaddingValues(bottom = 88.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -400,18 +531,11 @@ fun CustomersScreen(
                                                 MaterialTheme.colorScheme.surfaceContainerLow,
                                                 RoundedCornerShape(12.dp)
                                             )
-                                            .padding(10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column {
-                                            Text(
-                                                text = if (custType == CustomerType.SUPPLIER) "إجمالي التوريدات" else "إجمالي المشتريات",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(formatMoney(cust.totalPurchases, store.currency), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                                        }
-                                        Column(horizontalAlignment = Alignment.End) {
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = if (hasSupplierPayable) "مستحق للمورد" else "الرصيد الحالي",
                                                 style = MaterialTheme.typography.labelSmall,
@@ -419,83 +543,110 @@ fun CustomersScreen(
                                             )
                                             Text(
                                                 text = formatBalanceStatus(cust.debtBalance, store.currency),
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                                 color = when {
                                                     hasReceivableDebt -> MaterialTheme.colorScheme.error
                                                     hasSupplierPayable -> SupplierTeal
                                                     else -> MaterialTheme.colorScheme.primary
-                                                }
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                    }
-
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        if (hasReceivableDebt || hasSupplierPayable) {
-                                            Button(
-                                                onClick = { payingCustomer = cust },
-                                                colors = if (hasSupplierPayable) ButtonDefaults.buttonColors(containerColor = SupplierTeal) else ButtonDefaults.buttonColors(),
-                                                shape = RoundedCornerShape(12.dp),
-                                                contentPadding = PaddingValues(horizontal = 10.dp),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (hasReceivableDebt || hasSupplierPayable) {
+                                                IconButton(
+                                                    onClick = { payingCustomer = cust },
+                                                    modifier = Modifier.testTag("customer_pay_${cust.id}")
+                                                ) {
+                                                    Box(
+                                                        contentAlignment = Alignment.Center,
+                                                        modifier = Modifier
+                                                            .size(36.dp)
+                                                            .background(
+                                                                if (hasSupplierPayable) SupplierTeal else MaterialTheme.colorScheme.primary,
+                                                                RoundedCornerShape(10.dp)
+                                                            )
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Rounded.Payments,
+                                                            contentDescription = if (hasSupplierPayable) "صرف دفعة لـ ${cust.name}" else "تحصيل من ${cust.name}",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = { onShareStatementWhatsapp(cust) },
+                                                modifier = Modifier.testTag("customer_send_pdf_${cust.id}")
                                             ) {
-                                                Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(if (hasSupplierPayable) "صرف دفعة" else "تحصيل")
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .size(36.dp)
+                                                        .background(
+                                                            WhatsAppGreen.copy(alpha = 0.14f),
+                                                            RoundedCornerShape(10.dp)
+                                                        )
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.PictureAsPdf,
+                                                        contentDescription = "إرسال PDF ${cust.name}",
+                                                        tint = WhatsAppGreen,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
                                             }
-                                        }
-                                        OutlinedButton(
-                                            onClick = { onShareStatementWhatsapp(cust) },
-                                            shape = RoundedCornerShape(12.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = WhatsAppGreen),
-                                            border = BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.5f)),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("customer_send_pdf_${cust.id}")
-                                        ) {
-                                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("إرسال PDF")
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = MaterialTheme.colorScheme.primaryContainer,
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable { onPrintStatementPdf(cust) }
-                                                .testTag("customer_print_pdf_${cust.id}")
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    Icons.Rounded.Print,
-                                                    contentDescription = "طباعة كشف حساب ${cust.name} PDF",
-                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
+                                            IconButton(
+                                                onClick = { onPrintStatementPdf(cust) },
+                                                modifier = Modifier.testTag("customer_print_pdf_${cust.id}")
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .size(36.dp)
+                                                        .background(
+                                                            MaterialTheme.colorScheme.primaryContainer,
+                                                            RoundedCornerShape(10.dp)
+                                                        )
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.Print,
+                                                        contentDescription = "طباعة كشف حساب ${cust.name} PDF",
+                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "اضغط على البطاقة لعرض تفاصيل الحساب الكاملة (كل الفواتير والأوزان والدفعات)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+        }
+
+        FloatingActionButton(
+            onClick = {
+                addInitialType = if (filter == CustomerFilter.SUPPLIER || filter == CustomerFilter.SUPPLIER_DEBT) {
+                    CustomerType.SUPPLIER
+                } else {
+                    CustomerType.WHOLESALE
+                }
+                showAddSheet = true
+            },
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .testTag("add_customer_fab")
+        ) {
+            Icon(Icons.Rounded.Add, contentDescription = "إضافة عميل أو مورد جديد")
         }
     }
 

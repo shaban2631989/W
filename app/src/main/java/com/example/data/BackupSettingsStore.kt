@@ -69,6 +69,9 @@ data class BackupPreferences(
     // Full app customization settings
     val themeMode: String = AppThemeMode.LIGHT.name,
     val accentColor: String = AppAccentPreset.EMERALD.name,
+    val customBackgroundColorHex: Long = 0L,
+    val customSurfaceColorHex: Long = 0L,
+    val customButtonColorHex: Long = 0L,
     val defaultSaleType: String = SaleType.RETAIL.name,
     val defaultLowStockBirds: Int = 10,
     val invoicePrefix: String = "INV",
@@ -146,6 +149,9 @@ class BackupSettingsStore(private val context: Context) {
         // App customization keys
         val THEME_MODE = stringPreferencesKey("app_theme_mode")
         val ACCENT_COLOR = stringPreferencesKey("app_accent_color")
+        val CUSTOM_BG_COLOR = longPreferencesKey("app_custom_bg_color")
+        val CUSTOM_SURFACE_COLOR = longPreferencesKey("app_custom_surface_color")
+        val CUSTOM_BUTTON_COLOR = longPreferencesKey("app_custom_button_color")
         val DEFAULT_SALE_TYPE = stringPreferencesKey("app_default_sale_type")
         val DEFAULT_LOW_STOCK = intPreferencesKey("app_default_low_stock")
         val INVOICE_PREFIX = stringPreferencesKey("app_invoice_prefix")
@@ -197,6 +203,9 @@ class BackupSettingsStore(private val context: Context) {
             whatsappLastBackupAt = prefs[Keys.WA_LAST] ?: 0L,
             themeMode = prefs[Keys.THEME_MODE] ?: AppThemeMode.LIGHT.name,
             accentColor = prefs[Keys.ACCENT_COLOR] ?: AppAccentPreset.EMERALD.name,
+            customBackgroundColorHex = prefs[Keys.CUSTOM_BG_COLOR] ?: 0L,
+            customSurfaceColorHex = prefs[Keys.CUSTOM_SURFACE_COLOR] ?: 0L,
+            customButtonColorHex = prefs[Keys.CUSTOM_BUTTON_COLOR] ?: 0L,
             defaultSaleType = prefs[Keys.DEFAULT_SALE_TYPE] ?: SaleType.RETAIL.name,
             defaultLowStockBirds = prefs[Keys.DEFAULT_LOW_STOCK] ?: 10,
             invoicePrefix = prefs[Keys.INVOICE_PREFIX] ?: "INV",
@@ -253,6 +262,9 @@ class BackupSettingsStore(private val context: Context) {
             prefs[Keys.WA_LAST] = updated.whatsappLastBackupAt
             prefs[Keys.THEME_MODE] = updated.themeMode
             prefs[Keys.ACCENT_COLOR] = updated.accentColor
+            prefs[Keys.CUSTOM_BG_COLOR] = updated.customBackgroundColorHex
+            prefs[Keys.CUSTOM_SURFACE_COLOR] = updated.customSurfaceColorHex
+            prefs[Keys.CUSTOM_BUTTON_COLOR] = updated.customButtonColorHex
             prefs[Keys.DEFAULT_SALE_TYPE] = updated.defaultSaleType
             prefs[Keys.DEFAULT_LOW_STOCK] = updated.defaultLowStockBirds.coerceIn(0, 10000)
             prefs[Keys.INVOICE_PREFIX] = updated.invoicePrefix.trim().uppercase().take(8).ifEmpty { "INV" }

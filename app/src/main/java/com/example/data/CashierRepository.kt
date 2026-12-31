@@ -801,6 +801,7 @@ class CashierRepository(
                         "name" to name,
                         "phone" to phone,
                         "customerType" to type,
+                        "debtBalance" to roundMoney(customer.debtBalance.coerceIn(-100_000_000.0, 100_000_000.0)),
                         "notes" to notes,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
