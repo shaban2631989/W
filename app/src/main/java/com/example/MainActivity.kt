@@ -120,6 +120,8 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.HomeVoucherSheet
 import com.example.ui.screens.InventoryScreen
 import com.example.ui.screens.LocalBackupsManagerSheet
+import com.example.ui.screens.MessagingRestoreChannel
+import com.example.ui.screens.MessagingRestoreSheet
 import com.example.ui.screens.PaymentVoucherDetailSheet
 import com.example.ui.screens.PosScreen
 import com.example.ui.screens.ReceiptVoucherDetailSheet
@@ -323,6 +325,8 @@ private fun AuthenticatedCashierApp(
     var showTeamSyncSheet by remember { mutableStateOf(false) }
     var showLocalBackupsSheet by remember { mutableStateOf(false) }
     var showDriveBackupsSheet by remember { mutableStateOf(false) }
+    var showTelegramRestoreSheet by remember { mutableStateOf(false) }
+    var showWhatsappRestoreSheet by remember { mutableStateOf(false) }
     var showSmartAssistantSheet by remember { mutableStateOf(false) }
     var showCustomerMaintenanceSheet by remember { mutableStateOf(false) }
     var showQuickBulkPricesSheet by remember { mutableStateOf(false) }
@@ -588,7 +592,14 @@ private fun AuthenticatedCashierApp(
                                             onOpenTeamSync = { showTeamSyncSheet = true },
                                             onSyncNow = { viewModel.syncNow(silent = false) },
                                             onTestTelegram = viewModel::testTelegramConnection,
+                                            onOpenTelegramRestore = {
+                                                showTelegramRestoreSheet = true
+                                                viewModel.loadLatestTelegramBackups(20)
+                                            },
                                             onShareWhatsappBackup = viewModel::shareFullBackupOnWhatsapp,
+                                            onOpenWhatsappRestore = {
+                                                showWhatsappRestoreSheet = true
+                                            },
                                             onRequestSignIn = onRequestSignIn,
                                             onSignOut = {
                                                 signOut(context = context, credentialManager = credentialManager, scope = scope)
@@ -760,6 +771,13 @@ private fun AuthenticatedCashierApp(
                                         showDriveBackupsSheet = true
                                         viewModel.loadLatestDriveBackups(20)
                                     },
+                                    onOpenTelegramRestore = {
+                                        showTelegramRestoreSheet = true
+                                        viewModel.loadLatestTelegramBackups(20)
+                                    },
+                                    onOpenWhatsappRestore = {
+                                        showWhatsappRestoreSheet = true
+                                    },
                                     customersCount = customers.size,
                                     duplicateGroupsCount = duplicateGroupsCount,
                                     onOpenCustomerMaintenance = { showCustomerMaintenanceSheet = true },
@@ -917,6 +935,45 @@ private fun AuthenticatedCashierApp(
                 showDriveBackupsSheet = false
             },
             onDismiss = { showDriveBackupsSheet = false }
+        )
+    }
+
+    if (showTelegramRestoreSheet) {
+        val telegramBackups by viewModel.telegramBackups.collectAsStateWithLifecycle()
+        val isLoadingTelegramBackups by viewModel.isLoadingTelegramBackups.collectAsStateWithLifecycle()
+        val telegramBackupsError by viewModel.telegramBackupsError.collectAsStateWithLifecycle()
+        MessagingRestoreSheet(
+            channel = MessagingRestoreChannel.TELEGRAM,
+            backupPrefs = backupPrefs,
+            telegramBackups = telegramBackups,
+            isLoadingTelegram = isLoadingTelegramBackups,
+            telegramError = telegramBackupsError,
+            isBusy = isBusy,
+            onRefreshTelegram = { viewModel.loadLatestTelegramBackups(20) },
+            onRestoreTelegramEntry = { entry ->
+                viewModel.restoreFromTelegramBackup(entry)
+                showTelegramRestoreSheet = false
+            },
+            onOpenChannelApp = viewModel::openTelegramApp,
+            onRestoreFileUri = { uri ->
+                viewModel.restoreFromUri(uri)
+                showTelegramRestoreSheet = false
+            },
+            onDismiss = { showTelegramRestoreSheet = false }
+        )
+    }
+
+    if (showWhatsappRestoreSheet) {
+        MessagingRestoreSheet(
+            channel = MessagingRestoreChannel.WHATSAPP,
+            backupPrefs = backupPrefs,
+            isBusy = isBusy,
+            onOpenChannelApp = viewModel::openWhatsappApp,
+            onRestoreFileUri = { uri ->
+                viewModel.restoreFromUri(uri)
+                showWhatsappRestoreSheet = false
+            },
+            onDismiss = { showWhatsappRestoreSheet = false }
         )
     }
 

@@ -355,6 +355,14 @@ data class DriveBackupEntry(
     val sizeBytes: Long
 )
 
+data class TelegramBackupEntry(
+    val fileId: String,
+    val fileName: String,
+    val chatId: String,
+    val dateMillis: Long,
+    val sizeBytes: Long
+)
+
 data class SyncStatusUi(
     val online: Boolean = true,
     val pendingWritesCount: Int = 0,

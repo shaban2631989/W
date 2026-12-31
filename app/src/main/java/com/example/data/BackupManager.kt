@@ -807,6 +807,175 @@ class BackupManager(private val context: Context) {
         }
     }
 
+    private fun isSupportedBackupFileName(name: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        return ext in setOf("json", "xlsx", "pdf", "csv", "tsv", "zip", "xml")
+    }
+
+    suspend fun listTelegramRecentDocuments(
+        botToken: String,
+        chatId: String,
+        limit: Int = 20
+    ): Result<List<TelegramBackupEntry>> = withContext(Dispatchers.IO) {
+        try {
+            val cleanToken = botToken.trim()
+            val cleanChatId = chatId.trim()
+            if (cleanToken.isBlank()) {
+                return@withContext Result.failure(
+                    IllegalStateException("يرجى إدخال Bot Token في إعدادات تيليجرام أولاً.")
+                )
+            }
+            val url = "https://api.telegram.org/bot$cleanToken/getUpdates?limit=100"
+            val request = Request.Builder().url(url).get().build()
+            httpClient.newCall(request).execute().use { resp ->
+                val rawBody = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(
+                        IllegalStateException("تعذر الاتصال ببوت تيليجرام (HTTP ${resp.code})")
+                    )
+                }
+                val root = JSONObject(rawBody)
+                if (!root.optBoolean("ok", false)) {
+                    val desc = root.optString("description").ifBlank { "خطأ من خادم تيليجرام" }
+                    return@withContext Result.failure(IllegalStateException(desc))
+                }
+                val results = root.optJSONArray("result") ?: JSONArray()
+                val entries = mutableListOf<TelegramBackupEntry>()
+                val seenIds = mutableSetOf<String>()
+                for (i in 0 until results.length()) {
+                    val update = results.optJSONObject(i) ?: continue
+                    val msg = update.optJSONObject("message")
+                        ?: update.optJSONObject("channel_post")
+                        ?: update.optJSONObject("edited_message")
+                        ?: update.optJSONObject("edited_channel_post")
+                        ?: continue
+                    val doc = msg.optJSONObject("document") ?: continue
+                    val fileId = doc.optString("file_id").trim()
+                    val fileName = doc.optString("file_name").trim()
+                    if (fileId.isBlank() || fileName.isBlank()) continue
+                    if (!isSupportedBackupFileName(fileName)) continue
+                    val chatObj = msg.optJSONObject("chat")
+                    val msgChatId = chatObj?.optLong("id")?.toString().orEmpty()
+                    val msgChatUser = chatObj?.optString("username").orEmpty()
+                    val matchesChat = cleanChatId.isBlank() ||
+                        msgChatId == cleanChatId ||
+                        (msgChatUser.isNotBlank() && "@$msgChatUser".equals(cleanChatId, ignoreCase = true))
+                    if (!matchesChat) continue
+                    if (!seenIds.add(fileId)) continue
+                    entries.add(
+                        TelegramBackupEntry(
+                            fileId = fileId,
+                            fileName = fileName,
+                            chatId = msgChatId,
+                            dateMillis = msg.optLong("date", 0L) * 1000L,
+                            sizeBytes = doc.optLong("file_size", 0L)
+                        )
+                    )
+                }
+                Result.success(
+                    entries.sortedByDescending { it.dateMillis }.take(limit.coerceIn(1, 50))
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun downloadTelegramDocument(
+        botToken: String,
+        fileId: String,
+        fileNameHint: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val cleanToken = botToken.trim()
+            if (cleanToken.isBlank() || fileId.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("بيانات ملف تيليجرام غير مكتملة."))
+            }
+            val metaUrl = "https://api.telegram.org/bot$cleanToken/getFile?file_id=${Uri.encode(fileId)}"
+            val filePath = httpClient.newCall(Request.Builder().url(metaUrl).get().build()).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(
+                        IllegalStateException("تعذر جلب مسار الملف من تيليجرام (HTTP ${resp.code})")
+                    )
+                }
+                val json = JSONObject(raw)
+                if (!json.optBoolean("ok", false)) {
+                    return@withContext Result.failure(
+                        IllegalStateException(json.optString("description").ifBlank { "تعذر قراءة الملف من تيليجرام" })
+                    )
+                }
+                json.optJSONObject("result")?.optString("file_path").orEmpty()
+            }
+            if (filePath.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("رابط تحميل الملف من تيليجرام فارغ."))
+            }
+            val dlUrl = "https://api.telegram.org/file/bot$cleanToken/$filePath"
+            val bytes = httpClient.newCall(Request.Builder().url(dlUrl).get().build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(
+                        IllegalStateException("فشل تنزيل ملف النسخة من تيليجرام (HTTP ${resp.code})")
+                    )
+                }
+                resp.body?.bytes()
+                    ?: return@withContext Result.failure(IllegalStateException("ملف النسخة فارغ."))
+            }
+            parseBackupBytes(bytes, fileNameHint.ifBlank { filePath.substringAfterLast('/') })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun launchTelegramApp(): Boolean {
+        val pm = context.packageManager
+        val candidates = listOf(
+            "org.telegram.messenger",
+            "org.telegram.messenger.web",
+            "org.thunderdog.challegram"
+        )
+        for (pkg in candidates) {
+            val intent = pm.getLaunchIntentForPackage(pkg)
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                return runCatching {
+                    context.startActivity(intent)
+                    true
+                }.getOrDefault(false)
+            }
+        }
+        return false
+    }
+
+    fun launchWhatsappApp(phone: String = ""): Boolean {
+        val pm = context.packageManager
+        val digits = phone.filter { it.isDigit() }
+        if (digits.length >= 8) {
+            val urlIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val opened = runCatching {
+                context.startActivity(urlIntent)
+                true
+            }.getOrDefault(false)
+            if (opened) return true
+        }
+        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+            val intent = pm.getLaunchIntentForPackage(pkg)
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                return runCatching {
+                    context.startActivity(intent)
+                    true
+                }.getOrDefault(false)
+            }
+        }
+        return false
+    }
+
     fun resolveFolderDisplayName(uri: Uri): String {
         val raw = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
         return raw.substringAfterLast(':').substringAfterLast('/').ifBlank { "مجلد النسخ الاحتياطي" }

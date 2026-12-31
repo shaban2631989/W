@@ -39,6 +39,7 @@ import com.example.data.StoreInvite
 import com.example.data.StoreMember
 import com.example.data.StoreSettings
 import com.example.data.SyncStatusUi
+import com.example.data.TelegramBackupEntry
 import com.example.data.UiState
 import com.example.data.buildCustomerStatementText
 import com.example.data.buildFullSummaryText
@@ -214,6 +215,15 @@ class CashierViewModel(
 
     private val _driveBackupsError = MutableStateFlow<String?>(null)
     val driveBackupsError: StateFlow<String?> = _driveBackupsError.asStateFlow()
+
+    private val _telegramBackups = MutableStateFlow<List<TelegramBackupEntry>>(emptyList())
+    val telegramBackups: StateFlow<List<TelegramBackupEntry>> = _telegramBackups.asStateFlow()
+
+    private val _isLoadingTelegramBackups = MutableStateFlow(false)
+    val isLoadingTelegramBackups: StateFlow<Boolean> = _isLoadingTelegramBackups.asStateFlow()
+
+    private val _telegramBackupsError = MutableStateFlow<String?>(null)
+    val telegramBackupsError: StateFlow<String?> = _telegramBackupsError.asStateFlow()
 
     private val _lastSyncedAtMillis = MutableStateFlow(System.currentTimeMillis())
     private val _syncingNow = MutableStateFlow(false)
@@ -1574,6 +1584,80 @@ class CashierViewModel(
             }.onFailure { err ->
                 logBackup(BackupChannel.TELEGRAM, BackupStatus.FAILED, "اختبار اتصال", "فشل الإرسال", err.message.orEmpty())
                 emitMsg("فشل الاتصال بتيليجرام: ${err.message}", true)
+            }
+        }
+    }
+
+    fun loadLatestTelegramBackups(limit: Int = 20) {
+        viewModelScope.launch {
+            val prefs = backupSettingsStore.getCurrent()
+            if (prefs.telegramBotToken.isBlank()) {
+                _telegramBackups.value = emptyList()
+                _telegramBackupsError.value = null
+                _isLoadingTelegramBackups.value = false
+                return@launch
+            }
+            _isLoadingTelegramBackups.value = true
+            _telegramBackupsError.value = null
+            val res = backupManager.listTelegramRecentDocuments(
+                botToken = prefs.telegramBotToken,
+                chatId = prefs.telegramChatId,
+                limit = limit
+            )
+            res.onSuccess { list ->
+                _telegramBackups.value = list
+                _telegramBackupsError.value = null
+            }.onFailure { err ->
+                _telegramBackups.value = emptyList()
+                _telegramBackupsError.value = err.message ?: "تعذر جلب الملفات من بوت تيليجرام."
+            }
+            _isLoadingTelegramBackups.value = false
+        }
+    }
+
+    fun restoreFromTelegramBackup(entry: TelegramBackupEntry) {
+        viewModelScope.launch {
+            val prefs = backupSettingsStore.getCurrent()
+            if (prefs.telegramBotToken.isBlank()) {
+                emitMsg("يرجى إدخال Bot Token في إعدادات تيليجرام أولاً.", true)
+                return@launch
+            }
+            _isBusy.value = true
+            val readRes = backupManager.downloadTelegramDocument(
+                botToken = prefs.telegramBotToken,
+                fileId = entry.fileId,
+                fileNameHint = entry.fileName
+            )
+            readRes.onSuccess { content ->
+                val restoreRes = repository?.restoreFromBackupJson(content, effectiveWorkspaceUid)
+                    ?: checkNotNull(localStore).restoreFromBackupJson(content)
+                restoreRes.onSuccess { count ->
+                    logBackup(BackupChannel.TELEGRAM, BackupStatus.SUCCESS, "استعادة من تيليجرام", "تمت استعادة $count سجل من ${entry.fileName}")
+                    emitMsg("تمت استعادة $count سجل من نسخة تيليجرام (${entry.fileName}) بنجاح.")
+                }.onFailure { err ->
+                    logBackup(BackupChannel.TELEGRAM, BackupStatus.FAILED, "استعادة من تيليجرام", "فشل الاستعادة", err.message.orEmpty())
+                    emitMsg("فشل الاستعادة من تيليجرام: ${friendlyError(err)}", true)
+                }
+            }.onFailure { err ->
+                emitMsg("تعذر قراءة الملف من تيليجرام: ${err.message}", true)
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun openTelegramApp() {
+        val ok = backupManager.launchTelegramApp()
+        if (!ok) {
+            emitMsg("تطبيق تيليجرام غير مثبت على هذا الجهاز.", true)
+        }
+    }
+
+    fun openWhatsappApp() {
+        viewModelScope.launch {
+            val prefs = backupSettingsStore.getCurrent()
+            val ok = backupManager.launchWhatsappApp(prefs.whatsappBackupPhone)
+            if (!ok) {
+                emitMsg("تطبيق واتساب غير مثبت على هذا الجهاز.", true)
             }
         }
     }

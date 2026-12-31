@@ -54,8 +54,10 @@ import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SettingsBrightness
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Visibility
@@ -137,6 +139,8 @@ fun SettingsScreen(
     onOpenTeamSync: () -> Unit = {},
     onOpenLocalBackups: () -> Unit = {},
     onOpenDriveRestore: () -> Unit = {},
+    onOpenTelegramRestore: () -> Unit = {},
+    onOpenWhatsappRestore: () -> Unit = {},
     customersCount: Int = 0,
     duplicateGroupsCount: Int = 0,
     onOpenCustomerMaintenance: () -> Unit = {},
@@ -1010,6 +1014,28 @@ fun SettingsScreen(
                     iconTint = DriveAmber,
                     onClick = onOpenDriveRestore,
                     testTag = "settings_open_drive_restore_row"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsActionRow(
+                    title = "استرجاع من تيليجرام",
+                    subtitle = if (prefs.isTelegramConfigured) {
+                        "اختر ملف النسخة من تيليجرام أو اجلبه مباشرة من البوت"
+                    } else {
+                        "اختر ملف النسخة المحفوظ من تيليجرام (PDF • Excel • JSON)"
+                    },
+                    icon = Icons.Rounded.Send,
+                    iconTint = TelegramBlue,
+                    onClick = onOpenTelegramRestore,
+                    testTag = "settings_open_telegram_restore_row"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsActionRow(
+                    title = "استرجاع من واتساب",
+                    subtitle = "اختر ملف النسخة المحفوظ من محادثة واتساب (PDF • Excel • JSON)",
+                    icon = Icons.Rounded.Share,
+                    iconTint = WhatsAppGreen,
+                    onClick = onOpenWhatsappRestore,
+                    testTag = "settings_open_whatsapp_restore_row"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SettingsActionRow(

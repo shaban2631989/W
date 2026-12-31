@@ -129,7 +129,9 @@ fun BackupScreen(
     onOpenTeamSync: () -> Unit = {},
     onSyncNow: () -> Unit = {},
     onTestTelegram: () -> Unit,
+    onOpenTelegramRestore: () -> Unit = {},
     onShareWhatsappBackup: (BackupFileFormat) -> Unit,
+    onOpenWhatsappRestore: () -> Unit = {},
     onSignOut: () -> Unit,
     onRequestSignIn: () -> Unit,
     modifier: Modifier = Modifier
@@ -677,6 +679,24 @@ fun BackupScreen(
                         Text("اختبار الإرسال")
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = onOpenTelegramRestore,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TelegramBlue.copy(alpha = 0.16f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    border = BorderStroke(1.dp, TelegramBlue.copy(alpha = 0.55f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("restore_from_telegram_button")
+                ) {
+                    Icon(Icons.Rounded.Restore, contentDescription = null, tint = TelegramBlue, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("استرجاع من تيليجرام", fontWeight = FontWeight.Bold)
+                }
             }
         }
 
@@ -793,6 +813,24 @@ fun BackupScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("إرسال Excel")
                     }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = onOpenWhatsappRestore,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = WhatsAppGreen.copy(alpha = 0.16f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    border = BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.55f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("restore_from_whatsapp_button")
+                ) {
+                    Icon(Icons.Rounded.Restore, contentDescription = null, tint = WhatsAppGreen, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("استرجاع من واتساب", fontWeight = FontWeight.Bold)
                 }
             }
         }
