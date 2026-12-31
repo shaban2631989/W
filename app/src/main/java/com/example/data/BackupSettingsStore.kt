@@ -92,7 +92,12 @@ data class BackupPreferences(
     val sideDockToolsJson: String = "",
     val overdueGraceDays: Int = 7,
     val showOverdueBanner: Boolean = true,
-    val geminiUserApiKey: String = ""
+    val geminiUserApiKey: String = "",
+    val managerBiometricEnabled: Boolean = true,
+    val lockEditingWithFace: Boolean = true,
+    val lockAppWithFace: Boolean = true,
+    val lockStoreWithFace: Boolean = true,
+    val managerUnlockMinutes: Int = 5
 ) {
     val isTelegramConfigured: Boolean
         get() = telegramBotToken.isNotBlank() && telegramChatId.isNotBlank()
@@ -174,6 +179,11 @@ class BackupSettingsStore(private val context: Context) {
         val OVERDUE_GRACE_DAYS = intPreferencesKey("app_overdue_grace_days")
         val SHOW_OVERDUE_BANNER = booleanPreferencesKey("app_show_overdue_banner")
         val GEMINI_USER_API_KEY = stringPreferencesKey("gemini_user_api_key")
+        val MGR_BIO_ENABLED = booleanPreferencesKey("mgr_bio_enabled")
+        val MGR_LOCK_EDITING = booleanPreferencesKey("mgr_lock_editing")
+        val MGR_LOCK_APP = booleanPreferencesKey("mgr_lock_app")
+        val MGR_LOCK_STORE = booleanPreferencesKey("mgr_lock_store")
+        val MGR_UNLOCK_MINUTES = intPreferencesKey("mgr_unlock_minutes")
     }
 
     private fun readPrefs(prefs: androidx.datastore.preferences.core.Preferences): BackupPreferences =
@@ -228,7 +238,12 @@ class BackupSettingsStore(private val context: Context) {
             sideDockToolsJson = prefs[Keys.SIDE_DOCK_TOOLS] ?: "",
             overdueGraceDays = prefs[Keys.OVERDUE_GRACE_DAYS] ?: 7,
             showOverdueBanner = prefs[Keys.SHOW_OVERDUE_BANNER] ?: true,
-            geminiUserApiKey = prefs[Keys.GEMINI_USER_API_KEY] ?: ""
+            geminiUserApiKey = prefs[Keys.GEMINI_USER_API_KEY] ?: "",
+            managerBiometricEnabled = prefs[Keys.MGR_BIO_ENABLED] ?: true,
+            lockEditingWithFace = prefs[Keys.MGR_LOCK_EDITING] ?: true,
+            lockAppWithFace = prefs[Keys.MGR_LOCK_APP] ?: true,
+            lockStoreWithFace = prefs[Keys.MGR_LOCK_STORE] ?: true,
+            managerUnlockMinutes = prefs[Keys.MGR_UNLOCK_MINUTES] ?: 5
         )
 
     val preferencesFlow: Flow<BackupPreferences> = context.backupDataStore.data.map(::readPrefs)
@@ -289,6 +304,11 @@ class BackupSettingsStore(private val context: Context) {
             prefs[Keys.OVERDUE_GRACE_DAYS] = updated.overdueGraceDays.coerceIn(1, 365)
             prefs[Keys.SHOW_OVERDUE_BANNER] = updated.showOverdueBanner
             prefs[Keys.GEMINI_USER_API_KEY] = updated.geminiUserApiKey.trim().take(256)
+            prefs[Keys.MGR_BIO_ENABLED] = updated.managerBiometricEnabled
+            prefs[Keys.MGR_LOCK_EDITING] = updated.lockEditingWithFace
+            prefs[Keys.MGR_LOCK_APP] = updated.lockAppWithFace
+            prefs[Keys.MGR_LOCK_STORE] = updated.lockStoreWithFace
+            prefs[Keys.MGR_UNLOCK_MINUTES] = updated.managerUnlockMinutes.coerceIn(0, 60)
         }
     }
 

@@ -38,12 +38,14 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -54,6 +56,7 @@ import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SettingsBrightness
@@ -89,6 +92,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -98,6 +102,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.net.Uri
+import com.example.auth.BiometricAvailability
+import com.example.auth.ManagerBiometricAuth
+import com.example.auth.ProtectedScope
 import com.example.data.AppAccentPreset
 import com.example.data.AppThemeMode
 import com.example.data.BackupPreferences
@@ -152,6 +159,9 @@ fun SettingsScreen(
     onClearLocalInvoices: () -> Unit,
     onRequestSignIn: () -> Unit,
     onSignOut: () -> Unit,
+    managerUnlockUntilMillis: Long = 0L,
+    onRequireManagerAuth: (ProtectedScope, () -> Unit) -> Unit = { _, action -> action() },
+    onLockManagerNow: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var storeName by remember(store.storeName) { mutableStateOf(store.storeName) }
@@ -426,21 +436,23 @@ fun SettingsScreen(
                 }
                 Button(
                     onClick = {
-                        val parsedCrate = parseNumberInput(crateWeight) ?: store.defaultCrateWeightKg
-                        onSaveStoreSettings(
-                            store.copy(
-                                storeName = storeName.trim().ifEmpty { store.storeName },
-                                phone = phone.trim(),
-                                currency = currency.trim().ifEmpty { "ج.م" },
-                                defaultCrateWeightKg = parsedCrate.coerceIn(0.0, 50.0)
+                        onRequireManagerAuth(ProtectedScope.STORE_SETTINGS) {
+                            val parsedCrate = parseNumberInput(crateWeight) ?: store.defaultCrateWeightKg
+                            onSaveStoreSettings(
+                                store.copy(
+                                    storeName = storeName.trim().ifEmpty { store.storeName },
+                                    phone = phone.trim(),
+                                    currency = currency.trim().ifEmpty { "ج.م" },
+                                    defaultCrateWeightKg = parsedCrate.coerceIn(0.0, 50.0)
+                                )
                             )
-                        )
-                        onUpdatePrefs {
-                            it.copy(
-                                storeAddress = storeAddress.trim(),
-                                invoicePrefix = invoicePrefix.trim().uppercase().ifEmpty { "INV" },
-                                invoiceFooter = invoiceFooter.trim()
-                            )
+                            onUpdatePrefs {
+                                it.copy(
+                                    storeAddress = storeAddress.trim(),
+                                    invoicePrefix = invoicePrefix.trim().uppercase().ifEmpty { "INV" },
+                                    invoiceFooter = invoiceFooter.trim()
+                                )
+                            }
                         }
                     },
                     enabled = !isBusy,
@@ -452,6 +464,164 @@ fun SettingsScreen(
                     Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("حفظ هوية المحل والفاتورة")
+                }
+            }
+        }
+
+        // Section 1.5: Manager Face Biometric Lock
+        item {
+            val ctx = LocalContext.current
+            val availability = remember(ctx) { ManagerBiometricAuth.checkAvailability(ctx) }
+            val bioReady = availability == BiometricAvailability.AVAILABLE_BIOMETRIC ||
+                availability == BiometricAvailability.AVAILABLE_DEVICE_CREDENTIAL
+            val isUnlockedNow = System.currentTimeMillis() < managerUnlockUntilMillis
+
+            SettingsGroupCard(
+                title = "الأمان وبصمة وجه المدير",
+                icon = Icons.Rounded.Face,
+                iconTint = if (prefs.managerBiometricEnabled) WhatsAppGreen else AmberWholesale
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (bioReady) WhatsAppGreen.copy(alpha = 0.1f) else AmberWholesale.copy(alpha = 0.12f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (bioReady) WhatsAppGreen.copy(alpha = 0.35f) else AmberWholesale.copy(alpha = 0.4f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Security,
+                            contentDescription = null,
+                            tint = if (bioReady) WhatsAppGreen else AmberWholesale,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = ManagerBiometricAuth.availabilityLabelAr(availability),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (bioReady) WhatsAppGreen else AmberWholesale,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                SettingsSwitchRow(
+                    title = "قفل التعديل والبرنامج والمحل ببصمة وجه المدير",
+                    subtitle = "يمنع البائعين من تعديل البيانات أو البرنامج أو المحل بدون بصمة وجه المدير",
+                    checked = prefs.managerBiometricEnabled,
+                    onCheckedChange = { enabled ->
+                        onRequireManagerAuth(ProtectedScope.SECURITY_SETTINGS) {
+                            onUpdatePrefs { it.copy(managerBiometricEnabled = enabled) }
+                        }
+                    },
+                    testTag = "settings_manager_biometric_master_switch"
+                )
+                if (prefs.managerBiometricEnabled) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchRow(
+                        title = "حماية التعديل والحذف",
+                        subtitle = "تعديل أو إلغاء الفواتير والأصناف والعملاء والمصروفات والسندات",
+                        checked = prefs.lockEditingWithFace,
+                        onCheckedChange = { checked ->
+                            onRequireManagerAuth(ProtectedScope.SECURITY_SETTINGS) {
+                                onUpdatePrefs { it.copy(lockEditingWithFace = checked) }
+                            }
+                        },
+                        testTag = "settings_lock_editing_face_switch"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchRow(
+                        title = "حماية إعدادات البرنامج والنسخ",
+                        subtitle = "إعدادات المظهر والألوان والنسخ الاحتياطي والاستعادة والتصفير",
+                        checked = prefs.lockAppWithFace,
+                        onCheckedChange = { checked ->
+                            onRequireManagerAuth(ProtectedScope.SECURITY_SETTINGS) {
+                                onUpdatePrefs { it.copy(lockAppWithFace = checked) }
+                            }
+                        },
+                        testTag = "settings_lock_app_face_switch"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchRow(
+                        title = "حماية إعدادات المحل الأساسية",
+                        subtitle = "اسم المحل، رقم الهاتف، العملة، وزن القفص، وتذييل الفاتورة",
+                        checked = prefs.lockStoreWithFace,
+                        onCheckedChange = { checked ->
+                            onRequireManagerAuth(ProtectedScope.SECURITY_SETTINGS) {
+                                onUpdatePrefs { it.copy(lockStoreWithFace = checked) }
+                            }
+                        },
+                        testTag = "settings_lock_store_face_switch"
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "مدة فتح وضع المدير بعد بصمة الوجه",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(0 to "لكل عملية", 5 to "٥ دقائق", 15 to "١٥ دقيقة").forEach { (mins, label) ->
+                            FilterChip(
+                                selected = prefs.managerUnlockMinutes == mins,
+                                onClick = {
+                                    onRequireManagerAuth(ProtectedScope.SECURITY_SETTINGS) {
+                                        onUpdatePrefs { it.copy(managerUnlockMinutes = mins) }
+                                    }
+                                },
+                                label = { Text(label, fontWeight = FontWeight.Bold) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_unlock_duration_$mins")
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isUnlockedNow) {
+                        OutlinedButton(
+                            onClick = onLockManagerNow,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_lock_manager_now_button")
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("قفل وضع المدير الآن")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                if (bioReady) {
+                                    onRequireManagerAuth(ProtectedScope.SECURITY_SETTINGS) {}
+                                } else {
+                                    ManagerBiometricAuth.openSecuritySettings(ctx)
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_test_face_unlock_button")
+                        ) {
+                            Icon(Icons.Rounded.Face, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (bioReady) "التحقق ببصمة الوجه" else "إعداد بصمة الوجه")
+                        }
+                    }
                 }
             }
         }
@@ -750,17 +920,19 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
-                        val parsedCrate = parseNumberInput(crateWeight) ?: store.defaultCrateWeightKg
-                        val parsedLow = parseIntInput(defaultLowStock) ?: prefs.defaultLowStockBirds
-                        val parsedGrace = parseIntInput(overdueGraceDays) ?: prefs.overdueGraceDays
-                        onSaveStoreSettings(
-                            store.copy(defaultCrateWeightKg = parsedCrate.coerceIn(0.0, 50.0))
-                        )
-                        onUpdatePrefs {
-                            it.copy(
-                                defaultLowStockBirds = parsedLow.coerceIn(0, 10000),
-                                overdueGraceDays = parsedGrace.coerceIn(1, 365)
+                        onRequireManagerAuth(ProtectedScope.STORE_SETTINGS) {
+                            val parsedCrate = parseNumberInput(crateWeight) ?: store.defaultCrateWeightKg
+                            val parsedLow = parseIntInput(defaultLowStock) ?: prefs.defaultLowStockBirds
+                            val parsedGrace = parseIntInput(overdueGraceDays) ?: prefs.overdueGraceDays
+                            onSaveStoreSettings(
+                                store.copy(defaultCrateWeightKg = parsedCrate.coerceIn(0.0, 50.0))
                             )
+                            onUpdatePrefs {
+                                it.copy(
+                                    defaultLowStockBirds = parsedLow.coerceIn(0, 10000),
+                                    overdueGraceDays = parsedGrace.coerceIn(1, 365)
+                                )
+                            }
                         }
                     },
                     modifier = Modifier
@@ -783,7 +955,9 @@ fun SettingsScreen(
                     subtitle = "${localizeNumber(products.size)} صنف مسجل حالياً",
                     icon = Icons.Rounded.PriceChange,
                     iconTint = AmberWholesale,
-                    onClick = { showBulkPriceSheet = true },
+                    onClick = {
+                        onRequireManagerAuth(ProtectedScope.EDITING) { showBulkPriceSheet = true }
+                    },
                     testTag = "settings_bulk_prices_row"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -801,7 +975,9 @@ fun SettingsScreen(
                     subtitle = "فراخ بيضاء، ساسو، بلدي، أمهات، بط، كتاكيت",
                     icon = Icons.Rounded.AddCircleOutline,
                     iconTint = WhatsAppGreen,
-                    onClick = { showStarterProductsDialog = true },
+                    onClick = {
+                        onRequireManagerAuth(ProtectedScope.EDITING) { showStarterProductsDialog = true }
+                    },
                     testTag = "settings_add_starters_row"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -814,7 +990,9 @@ fun SettingsScreen(
                     },
                     icon = Icons.Rounded.ManageAccounts,
                     iconTint = if (duplicateGroupsCount > 0) AmberWholesale else TelegramBlue,
-                    onClick = onOpenCustomerMaintenance,
+                    onClick = {
+                        onRequireManagerAuth(ProtectedScope.EDITING, onOpenCustomerMaintenance)
+                    },
                     testTag = "settings_customer_maintenance_row"
                 )
             }
@@ -1012,7 +1190,7 @@ fun SettingsScreen(
                     },
                     icon = Icons.Rounded.Restore,
                     iconTint = DriveAmber,
-                    onClick = onOpenDriveRestore,
+                    onClick = { onRequireManagerAuth(ProtectedScope.APP_SETTINGS, onOpenDriveRestore) },
                     testTag = "settings_open_drive_restore_row"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1025,7 +1203,7 @@ fun SettingsScreen(
                     },
                     icon = Icons.Rounded.Send,
                     iconTint = TelegramBlue,
-                    onClick = onOpenTelegramRestore,
+                    onClick = { onRequireManagerAuth(ProtectedScope.APP_SETTINGS, onOpenTelegramRestore) },
                     testTag = "settings_open_telegram_restore_row"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1034,7 +1212,7 @@ fun SettingsScreen(
                     subtitle = "اختر ملف النسخة المحفوظ من محادثة واتساب (PDF • Excel • JSON)",
                     icon = Icons.Rounded.Share,
                     iconTint = WhatsAppGreen,
-                    onClick = onOpenWhatsappRestore,
+                    onClick = { onRequireManagerAuth(ProtectedScope.APP_SETTINGS, onOpenWhatsappRestore) },
                     testTag = "settings_open_whatsapp_restore_row"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1047,7 +1225,7 @@ fun SettingsScreen(
                     },
                     icon = Icons.Rounded.Backup,
                     iconTint = DriveAmber,
-                    onClick = onOpenBackup,
+                    onClick = { onRequireManagerAuth(ProtectedScope.APP_SETTINGS, onOpenBackup) },
                     testTag = "settings_open_backup_row"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1148,7 +1326,9 @@ fun SettingsScreen(
                     icon = Icons.Rounded.FileUpload,
                     iconTint = TelegramBlue,
                     onClick = {
-                        restoreJsonLauncher.launch(arrayOf("*/*"))
+                        onRequireManagerAuth(ProtectedScope.APP_SETTINGS) {
+                            restoreJsonLauncher.launch(arrayOf("*/*"))
+                        }
                     },
                     testTag = "settings_restore_json_row"
                 )
@@ -1162,7 +1342,11 @@ fun SettingsScreen(
                     },
                     icon = Icons.Rounded.RestartAlt,
                     iconTint = AmberWholesale,
-                    onClick = { showResetPeriodDialog = true },
+                    onClick = {
+                        onRequireManagerAuth(ProtectedScope.APP_SETTINGS) {
+                            showResetPeriodDialog = true
+                        }
+                    },
                     testTag = "settings_reset_period_row"
                 )
                 if (isLocalMode) {
@@ -1172,7 +1356,11 @@ fun SettingsScreen(
                         subtitle = "يمسح الفواتير من هذا الجهاز فقط دون التأثير على أرصدة العملاء",
                         icon = Icons.Rounded.DeleteSweep,
                         iconTint = MaterialTheme.colorScheme.error,
-                        onClick = { showClearInvoicesDialog = true },
+                        onClick = {
+                            onRequireManagerAuth(ProtectedScope.APP_SETTINGS) {
+                                showClearInvoicesDialog = true
+                            }
+                        },
                         testTag = "settings_clear_local_invoices_row"
                     )
                 }

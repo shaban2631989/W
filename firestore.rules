@@ -17,8 +17,28 @@ service cloud.firestore {
     }
 
     function isStoreMember(userId) {
-      return isOwner(userId) ||
-             (isSignedIn() && exists(/databases/$(database)/documents/users/$(userId)/members/$(request.auth.uid)));
+      return isOwner(userId) || (
+               isSignedIn() &&
+               exists(/databases/$(database)/documents/users/$(userId)/members/$(request.auth.uid)) &&
+               (
+                 !('active' in get(/databases/$(database)/documents/users/$(userId)/members/$(request.auth.uid)).data) ||
+                 get(/databases/$(database)/documents/users/$(userId)/members/$(request.auth.uid)).data.active == true
+               )
+             );
+    }
+
+    function hasMemberPerm(userId, permKey, fallbackBool) {
+      return isOwner(userId) || (
+               isStoreMember(userId) &&
+               (
+                 get(/databases/$(database)/documents/users/$(userId)/members/$(request.auth.uid)).data.role == 'OWNER' ||
+                 (
+                   (permKey in get(/databases/$(database)/documents/users/$(userId)/members/$(request.auth.uid)).data &&
+                    get(/databases/$(database)/documents/users/$(userId)/members/$(request.auth.uid)).data[permKey] == true) ||
+                   (!(permKey in get(/databases/$(database)/documents/users/$(userId)/members/$(request.auth.uid)).data) && fallbackBool)
+                 )
+               )
+             );
     }
 
     function isValidId(id) {
@@ -43,6 +63,10 @@ service cloud.firestore {
 
     function isOptionalString(data, field, maxLen) {
       return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || (data[field] is bool);
     }
 
     // Entity validation helpers
@@ -144,9 +168,17 @@ service cloud.firestore {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
              isOptionalString(data, 'email', 120) &&
-             data.role is string && data.role in ['OWNER', 'SELLER'] &&
+             data.role is string && data.role in ['OWNER', 'MANAGER', 'SELLER', 'VIEWER'] &&
              isValidInviteCode(data.inviteCode) &&
-             data.active is bool;
+             data.active is bool &&
+             isOptionalBool(data, 'canSell') &&
+             isOptionalBool(data, 'canEditInvoices') &&
+             isOptionalBool(data, 'canManageProducts') &&
+             isOptionalBool(data, 'canManageCustomers') &&
+             isOptionalBool(data, 'canManageExpenses') &&
+             isOptionalBool(data, 'canCollectPayments') &&
+             isOptionalBool(data, 'canViewReports') &&
+             isOptionalBool(data, 'requireManagerBiometric');
     }
 
     // Store team invite codes (lookups by exact inviteCode)
@@ -182,7 +214,7 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
                          isValidId(memberId) &&
                          incoming().keys().hasAll(['uid', 'displayName', 'role', 'inviteCode', 'active', 'joinedAt']) &&
-                         incoming().keys().hasOnly(['uid', 'displayName', 'email', 'role', 'inviteCode', 'active', 'joinedAt']) &&
+                         incoming().keys().hasOnly(['uid', 'displayName', 'email', 'role', 'inviteCode', 'active', 'joinedAt', 'canSell', 'canEditInvoices', 'canManageProducts', 'canManageCustomers', 'canManageExpenses', 'canCollectPayments', 'canViewReports', 'requireManagerBiometric']) &&
                          isValidTimestamp(incoming().joinedAt) &&
                          isValidStoreMember(incoming()) &&
                          (
@@ -192,6 +224,7 @@ service cloud.firestore {
                              incoming().uid == request.auth.uid &&
                              incoming().role == 'SELLER' &&
                              incoming().active == true &&
+                             incoming().keys().hasOnly(['uid', 'displayName', 'email', 'role', 'inviteCode', 'active', 'joinedAt']) &&
                              exists(/databases/$(database)/documents/store_invites/$(incoming().inviteCode)) &&
                              get(/databases/$(database)/documents/store_invites/$(incoming().inviteCode)).data.ownerUid == userId &&
                              get(/databases/$(database)/documents/store_invites/$(incoming().inviteCode)).data.active == true
@@ -202,7 +235,7 @@ service cloud.firestore {
                          isValidStoreMember(incoming()) &&
                          incoming().uid == existing().uid &&
                          incoming().joinedAt == existing().joinedAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'active']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'active', 'canSell', 'canEditInvoices', 'canManageProducts', 'canManageCustomers', 'canManageExpenses', 'canCollectPayments', 'canViewReports', 'requireManagerBiometric']);
         allow delete: if (isOwner(userId) || isOwner(memberId)) && isValidId(memberId);
       }
 
@@ -230,51 +263,66 @@ service cloud.firestore {
       match /products/{productId} {
         allow list: if isStoreMember(userId);
         allow get: if isStoreMember(userId) && isValidId(productId);
-        allow create: if isStoreMember(userId) &&
+        allow create: if hasMemberPerm(userId, 'canManageProducts', true) &&
                          isValidId(productId) &&
                          incoming().keys().hasAll(['name', 'category', 'retailPricePerKg', 'wholesalePricePerKg', 'costPerKg', 'stockBirds', 'stockKg', 'lowStockBirds', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['name', 'category', 'retailPricePerKg', 'wholesalePricePerKg', 'costPerKg', 'stockBirds', 'stockKg', 'lowStockBirds', 'notes', 'createdAt', 'updatedAt']) &&
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTimestamp(incoming().updatedAt) &&
                          isValidProduct(incoming());
-        allow update: if isStoreMember(userId) &&
-                         isValidId(productId) &&
+        allow update: if isValidId(productId) &&
                          isValidProduct(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
                          isValidTimestamp(incoming().updatedAt) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'retailPricePerKg', 'wholesalePricePerKg', 'costPerKg', 'stockBirds', 'stockKg', 'lowStockBirds', 'notes', 'updatedAt']);
-        allow delete: if isStoreMember(userId) && isValidId(productId);
+                         (
+                           (
+                             hasMemberPerm(userId, 'canManageProducts', true) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'retailPricePerKg', 'wholesalePricePerKg', 'costPerKg', 'stockBirds', 'stockKg', 'lowStockBirds', 'notes', 'updatedAt'])
+                           ) ||
+                           (
+                             hasMemberPerm(userId, 'canSell', true) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['stockBirds', 'stockKg', 'updatedAt'])
+                           )
+                         );
+        allow delete: if hasMemberPerm(userId, 'canManageProducts', true) && isValidId(productId);
       }
 
       // Wholesale merchants, suppliers & retail customers
       match /customers/{customerId} {
         allow list: if isStoreMember(userId);
         allow get: if isStoreMember(userId) && isValidId(customerId);
-        allow create: if isStoreMember(userId) &&
+        allow create: if hasMemberPerm(userId, 'canManageCustomers', true) &&
                          isValidId(customerId) &&
                          incoming().keys().hasAll(['name', 'customerType', 'debtBalance', 'totalPurchases', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['name', 'phone', 'customerType', 'debtBalance', 'totalPurchases', 'notes', 'createdAt', 'updatedAt']) &&
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTimestamp(incoming().updatedAt) &&
                          isValidCustomer(incoming());
-        allow update: if isStoreMember(userId) &&
-                         isValidId(customerId) &&
+        allow update: if isValidId(customerId) &&
                          isValidCustomer(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
                          isValidTimestamp(incoming().updatedAt) &&
                          (
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'customerType', 'notes', 'updatedAt']) ||
-                           incoming().diff(existing()).affectedKeys().hasOnly(['debtBalance', 'totalPurchases', 'updatedAt']) ||
-                           incoming().diff(existing()).affectedKeys().hasOnly(['debtBalance', 'updatedAt'])
+                           (
+                             hasMemberPerm(userId, 'canManageCustomers', true) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'customerType', 'notes', 'updatedAt'])
+                           ) ||
+                           (
+                             (hasMemberPerm(userId, 'canManageCustomers', true) || hasMemberPerm(userId, 'canSell', true) || hasMemberPerm(userId, 'canCollectPayments', true)) &&
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly(['debtBalance', 'totalPurchases', 'updatedAt']) ||
+                               incoming().diff(existing()).affectedKeys().hasOnly(['debtBalance', 'updatedAt'])
+                             )
+                           )
                          );
-        allow delete: if isStoreMember(userId) && isValidId(customerId);
+        allow delete: if hasMemberPerm(userId, 'canManageCustomers', true) && isValidId(customerId);
       }
 
       // Invoices (sale or purchase, with terminal lock once VOIDED)
       match /invoices/{invoiceId} {
         allow list: if isStoreMember(userId);
         allow get: if isStoreMember(userId) && isValidId(invoiceId);
-        allow create: if isStoreMember(userId) &&
+        allow create: if hasMemberPerm(userId, 'canSell', true) &&
                          isValidId(invoiceId) &&
                          incoming().status == 'COMPLETED' &&
                          (!('sellerUid' in incoming()) || incoming().sellerUid == request.auth.uid) &&
@@ -283,7 +331,7 @@ service cloud.firestore {
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTimestamp(incoming().updatedAt) &&
                          isValidInvoice(incoming());
-        allow update: if isStoreMember(userId) &&
+        allow update: if hasMemberPerm(userId, 'canEditInvoices', true) &&
                          isValidId(invoiceId) &&
                          isValidInvoice(incoming()) &&
                          existing().status == 'COMPLETED' &&
@@ -310,7 +358,7 @@ service cloud.firestore {
       match /expenses/{expenseId} {
         allow list: if isStoreMember(userId);
         allow get: if isStoreMember(userId) && isValidId(expenseId);
-        allow create: if isStoreMember(userId) &&
+        allow create: if hasMemberPerm(userId, 'canManageExpenses', true) &&
                          isValidId(expenseId) &&
                          (!('sellerUid' in incoming()) || incoming().sellerUid == request.auth.uid) &&
                          incoming().keys().hasAll(['title', 'category', 'amount', 'mortalityBirds', 'mortalityKg', 'createdAt', 'updatedAt']) &&
@@ -318,20 +366,20 @@ service cloud.firestore {
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTimestamp(incoming().updatedAt) &&
                          isValidExpense(incoming());
-        allow update: if isStoreMember(userId) &&
+        allow update: if hasMemberPerm(userId, 'canManageExpenses', true) &&
                          isValidId(expenseId) &&
                          isValidExpense(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
                          isValidTimestamp(incoming().updatedAt) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'amount', 'mortalityBirds', 'mortalityKg', 'notes', 'updatedAt']);
-        allow delete: if isStoreMember(userId) && isValidId(expenseId);
+        allow delete: if hasMemberPerm(userId, 'canManageExpenses', true) && isValidId(expenseId);
       }
 
       // Customer debt payments (append-only audit ledger)
       match /payments/{paymentId} {
         allow list: if isStoreMember(userId);
         allow get: if isStoreMember(userId) && isValidId(paymentId);
-        allow create: if isStoreMember(userId) &&
+        allow create: if hasMemberPerm(userId, 'canCollectPayments', true) &&
                          isValidId(paymentId) &&
                          (!('sellerUid' in incoming()) || incoming().sellerUid == request.auth.uid) &&
                          incoming().keys().hasAll(['customerId', 'customerName', 'amount', 'paymentMethod', 'createdAt']) &&

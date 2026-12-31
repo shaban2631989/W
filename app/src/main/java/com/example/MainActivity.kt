@@ -2,7 +2,7 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -79,6 +79,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.SmartAssistantViewModel
 import com.example.ai.configureAppCheck
+import com.example.auth.ManagerBiometricAuth
+import com.example.auth.ProtectedScope
 import com.example.auth.safeFirebaseAuth
 import com.example.auth.signOut
 import com.example.data.BackupManager
@@ -108,6 +110,8 @@ import com.example.ui.tvFocusRing
 import com.example.ui.components.BulkPriceEditorSheet
 import com.example.ui.components.FloatingQuickToolsOverlay
 import com.example.ui.components.InvoiceReceiptSheet
+import com.example.ui.components.ManagerFaceEnrollDialog
+import com.example.ui.components.ManagerUnlockedBanner
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BackupScreen
 import com.example.ui.screens.CustomerAccountDetailSheet
@@ -154,7 +158,7 @@ private enum class SecondaryScreen(val title: String) {
     BACKUP("النسخ الاحتياطي التلقائي")
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Configure Firebase App Check with launch intent before any Compose UI or Firebase calls
@@ -257,6 +261,7 @@ private fun AuthenticatedCashierApp(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val viewModel: CashierViewModel = viewModel(
         key = "$currentUserId:$workspaceOwnerUid",
@@ -303,6 +308,53 @@ private fun AuthenticatedCashierApp(
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val localBackups by viewModel.localBackups.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val managerUnlockUntilMillis by viewModel.managerUnlockUntilMillis.collectAsStateWithLifecycle()
+    val hostActivity = context as? FragmentActivity
+    var enrollPromptState by remember { mutableStateOf<Pair<ProtectedScope, () -> Unit>?>(null) }
+
+    val requireManagerFace: (ProtectedScope, () -> Unit) -> Unit = remember(
+        hostActivity,
+        backupPrefs.managerBiometricEnabled,
+        backupPrefs.lockEditingWithFace,
+        backupPrefs.lockAppWithFace,
+        backupPrefs.lockStoreWithFace,
+        backupPrefs.managerUnlockMinutes,
+        viewModel
+    ) {
+        { protectedScope, action ->
+            val enforcedByTeamPolicy = viewModel.isJoinedSeller && viewModel.currentMemberRequiresFace()
+            val scopeLocked = when (protectedScope) {
+                ProtectedScope.EDITING -> backupPrefs.lockEditingWithFace
+                ProtectedScope.APP_SETTINGS -> backupPrefs.lockAppWithFace
+                ProtectedScope.STORE_SETTINGS -> backupPrefs.lockStoreWithFace
+                ProtectedScope.TEAM_PERMISSIONS,
+                ProtectedScope.SECURITY_SETTINGS -> true
+            }
+            val mustAuth = enforcedByTeamPolicy || (backupPrefs.managerBiometricEnabled && scopeLocked)
+            if (!mustAuth || viewModel.isManagerUnlocked()) {
+                action()
+            } else if (hostActivity == null) {
+                action()
+            } else {
+                ManagerBiometricAuth.authenticate(
+                    activity = hostActivity,
+                    scope = protectedScope,
+                    onSuccess = {
+                        if (backupPrefs.managerUnlockMinutes > 0) {
+                            viewModel.grantManagerUnlock(backupPrefs.managerUnlockMinutes)
+                        }
+                        action()
+                    },
+                    onError = { errText ->
+                        scope.launch { snackbarHostState.showSnackbar(errText) }
+                    },
+                    onNotConfigured = {
+                        enrollPromptState = protectedScope to action
+                    }
+                )
+            }
+        }
+    }
 
     val store = (storeState as? UiState.Success)?.data ?: StoreSettings()
     val products = (productsState as? UiState.Success)?.data ?: emptyList()
@@ -330,7 +382,6 @@ private fun AuthenticatedCashierApp(
     var showSmartAssistantSheet by remember { mutableStateOf(false) }
     var showCustomerMaintenanceSheet by remember { mutableStateOf(false) }
     var showQuickBulkPricesSheet by remember { mutableStateOf(false) }
-    val snackbarHostState = remember { SnackbarHostState() }
     val isDarkTheme = when (backupPrefs.themeModeEnum()) {
         AppThemeMode.DARK -> true
         AppThemeMode.LIGHT -> false
@@ -503,12 +554,20 @@ private fun AuthenticatedCashierApp(
                         .fillMaxHeight(),
                     contentAlignment = Alignment.TopCenter
                 ) {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxHeight()
                             .widthIn(max = contentMaxWidth)
                             .fillMaxWidth()
                     ) {
+                    if (managerUnlockUntilMillis > System.currentTimeMillis()) {
+                        ManagerUnlockedBanner(
+                            unlockUntilMillis = managerUnlockUntilMillis,
+                            onLockNow = { viewModel.lockManagerSession() },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     if (secondaryScreen != SecondaryScreen.NONE) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             Surface(
@@ -546,12 +605,36 @@ private fun AuthenticatedCashierApp(
                                     SecondaryScreen.INVENTORY -> InventoryScreen(
                                         store = store,
                                         productsState = productsState,
-                                        onSaveProduct = viewModel::saveProduct,
-                                        onDeleteProduct = viewModel::deleteProduct,
-                                        onBulkUpdatePrices = viewModel::bulkUpdatePrices,
-                                        onAddStarterProducts = viewModel::addStarterProducts,
-                                        onRecordShipment = viewModel::recordIncomingShipment,
-                                        onRecordMortality = viewModel::recordMortality,
+                                        onSaveProduct = { prod, done ->
+                                            requireManagerFace(ProtectedScope.EDITING) {
+                                                viewModel.saveProduct(prod, done)
+                                            }
+                                        },
+                                        onDeleteProduct = { id ->
+                                            requireManagerFace(ProtectedScope.EDITING) {
+                                                viewModel.deleteProduct(id)
+                                            }
+                                        },
+                                        onBulkUpdatePrices = { updates, done ->
+                                            requireManagerFace(ProtectedScope.EDITING) {
+                                                viewModel.bulkUpdatePrices(updates, done)
+                                            }
+                                        },
+                                        onAddStarterProducts = {
+                                            requireManagerFace(ProtectedScope.EDITING) {
+                                                viewModel.addStarterProducts()
+                                            }
+                                        },
+                                        onRecordShipment = { p, b, kg, c, done ->
+                                            requireManagerFace(ProtectedScope.EDITING) {
+                                                viewModel.recordIncomingShipment(p, b, kg, c, done)
+                                            }
+                                        },
+                                        onRecordMortality = { p, b, kg, n, done ->
+                                            requireManagerFace(ProtectedScope.EDITING) {
+                                                viewModel.recordMortality(p, b, kg, n, done)
+                                            }
+                                        },
                                         onPrintInventoryPdf = { viewModel.printInventoryPdf(context) }
                                     )
 
@@ -567,8 +650,16 @@ private fun AuthenticatedCashierApp(
                                             isLocalMode = isLocalMode,
                                             syncStatus = syncStatus,
                                             localBackupsCount = localBackups.size,
-                                            onSaveStoreSettings = viewModel::saveStoreSettings,
-                                            onUpdateBackupPrefs = viewModel::updateBackupPreferences,
+                                            onSaveStoreSettings = { s ->
+                                                requireManagerFace(ProtectedScope.STORE_SETTINGS) {
+                                                    viewModel.saveStoreSettings(s)
+                                                }
+                                            },
+                                            onUpdateBackupPrefs = { transform ->
+                                                requireManagerFace(ProtectedScope.APP_SETTINGS) {
+                                                    viewModel.updateBackupPreferences(transform)
+                                                }
+                                            },
                                             onDriveFolderPicked = viewModel::setDriveFolderUri,
                                             onDriveAccountAuthorized = { token ->
                                                 viewModel.onDriveAccountAuthorized(token, runImmediateBackup = true)
@@ -576,12 +667,20 @@ private fun AuthenticatedCashierApp(
                                             onRunDriveAccountBackupNow = { onNeedsReauth ->
                                                 viewModel.runDriveAccountBackupNow(onNeedsReauth)
                                             },
-                                            onDisconnectDriveAccount = viewModel::disconnectDriveAccount,
+                                            onDisconnectDriveAccount = {
+                                                requireManagerFace(ProtectedScope.APP_SETTINGS) {
+                                                    viewModel.disconnectDriveAccount()
+                                                }
+                                            },
                                             onExportManualPdfToUri = viewModel::exportManualPdfToUri,
                                             onExportManualExcelToUri = viewModel::exportManualExcelToUri,
                                             onExportManualToUri = viewModel::exportManualBackupToUri,
                                             onPrintFullBackupPdf = { viewModel.printFullBackupPdf(context) },
-                                            onRestoreFromUri = viewModel::restoreFromUri,
+                                            onRestoreFromUri = { uri ->
+                                                requireManagerFace(ProtectedScope.APP_SETTINGS) {
+                                                    viewModel.restoreFromUri(uri)
+                                                }
+                                            },
                                             onOpenDriveRestore = {
                                                 showDriveBackupsSheet = true
                                                 viewModel.loadLatestDriveBackups(20)
@@ -638,12 +737,28 @@ private fun AuthenticatedCashierApp(
                                     onOpenSmartAssistant = { showSmartAssistantSheet = true },
                                     onToggleTheme = viewModel::toggleThemeMode,
                                     onUpdatePrefs = viewModel::updateBackupPreferences,
-                                    onBulkUpdatePrices = viewModel::bulkUpdatePrices,
+                                    onBulkUpdatePrices = { updates, done ->
+                                        requireManagerFace(ProtectedScope.EDITING) {
+                                            viewModel.bulkUpdatePrices(updates, done)
+                                        }
+                                    },
                                     onAddExpense = viewModel::addExpense,
-                                    onUpdateExpense = viewModel::updateExpense,
-                                    onDeleteExpense = viewModel::deleteExpense,
+                                    onUpdateExpense = { e, t, c, a, n, done ->
+                                        requireManagerFace(ProtectedScope.EDITING) {
+                                            viewModel.updateExpense(e, t, c, a, n, done)
+                                        }
+                                    },
+                                    onDeleteExpense = { id ->
+                                        requireManagerFace(ProtectedScope.EDITING) {
+                                            viewModel.deleteExpense(id)
+                                        }
+                                    },
                                     onRecordReceiptPayment = viewModel::recordPartyPayment,
-                                    onDeleteLocalPayment = viewModel::deleteLocalPayment,
+                                    onDeleteLocalPayment = { pay ->
+                                        requireManagerFace(ProtectedScope.EDITING) {
+                                            viewModel.deleteLocalPayment(pay)
+                                        }
+                                    },
                                     onPrintPeriodPdf = { label, invs, exps ->
                                         viewModel.printReportPdf(context, label, invs, exps)
                                     },
@@ -656,7 +771,9 @@ private fun AuthenticatedCashierApp(
                                     onSaveQuickNotes = viewModel::saveQuickNotes,
                                     onSendPaymentReminder = viewModel::sendPaymentReminderOnWhatsapp,
                                     onOpenInvoice = { activeReceiptInvoice = it },
-                                    onEditInvoice = { editingInvoice = it },
+                                    onEditInvoice = { inv ->
+                                        requireManagerFace(ProtectedScope.EDITING) { editingInvoice = inv }
+                                    },
                                     onOpenPayment = { activeReceiptPayment = it },
                                     onOpenExpense = { activeExpenseVoucher = it }
                                 )
@@ -685,10 +802,26 @@ private fun AuthenticatedCashierApp(
                                     onRemoveCartItem = viewModel::removeCartItem,
                                     onClearCart = viewModel::clearCart,
                                     onCompleteSale = viewModel::completeSale,
-                                    onSaveProduct = viewModel::saveProduct,
-                                    onDeleteProduct = viewModel::deleteProduct,
-                                    onBulkUpdatePrices = viewModel::bulkUpdatePrices,
-                                    onAddStarterProducts = viewModel::addStarterProducts,
+                                    onSaveProduct = { prod, done ->
+                                        requireManagerFace(ProtectedScope.EDITING) {
+                                            viewModel.saveProduct(prod, done)
+                                        }
+                                    },
+                                    onDeleteProduct = { id ->
+                                        requireManagerFace(ProtectedScope.EDITING) {
+                                            viewModel.deleteProduct(id)
+                                        }
+                                    },
+                                    onBulkUpdatePrices = { updates, done ->
+                                        requireManagerFace(ProtectedScope.EDITING) {
+                                            viewModel.bulkUpdatePrices(updates, done)
+                                        }
+                                    },
+                                    onAddStarterProducts = {
+                                        requireManagerFace(ProtectedScope.EDITING) {
+                                            viewModel.addStarterProducts()
+                                        }
+                                    },
                                     onSaveCustomerAndSelect = viewModel::saveCustomerAndSelect,
                                     onOpenBackupSettings = { secondaryScreen = SecondaryScreen.BACKUP },
                                     onOpenTeamSync = { showTeamSyncSheet = true },
@@ -696,7 +829,9 @@ private fun AuthenticatedCashierApp(
                                     onShareCustomerWhatsapp = viewModel::shareCustomerStatementOnWhatsapp,
                                     onSendCustomerTelegram = viewModel::sendCustomerStatementToTelegram,
                                     onOpenInvoice = { activeReceiptInvoice = it },
-                                    onEditInvoice = { editingInvoice = it },
+                                    onEditInvoice = { inv ->
+                                        requireManagerFace(ProtectedScope.EDITING) { editingInvoice = inv }
+                                    },
                                     onOpenPayment = { activeReceiptPayment = it }
                                 )
                             }
@@ -710,14 +845,24 @@ private fun AuthenticatedCashierApp(
                                     payments = payments,
                                     overdueGraceDays = backupPrefs.overdueGraceDays,
                                     overdueReminders = overdueReminders,
-                                    onSaveCustomer = viewModel::saveCustomer,
-                                    onDeleteCustomer = viewModel::deleteCustomer,
+                                    onSaveCustomer = { cust, done ->
+                                        requireManagerFace(ProtectedScope.EDITING) {
+                                            viewModel.saveCustomer(cust, done)
+                                        }
+                                    },
+                                    onDeleteCustomer = { id ->
+                                        requireManagerFace(ProtectedScope.EDITING) {
+                                            viewModel.deleteCustomer(id)
+                                        }
+                                    },
                                     onRecordPartyPayment = viewModel::recordPartyPayment,
                                     onPrintStatementPdf = { cust -> viewModel.printCustomerStatementPdf(context, cust) },
                                     onShareStatementWhatsapp = viewModel::shareCustomerStatementOnWhatsapp,
                                     onSendStatementTelegram = viewModel::sendCustomerStatementToTelegram,
                                     onOpenInvoice = { activeReceiptInvoice = it },
-                                    onEditInvoice = { editingInvoice = it },
+                                    onEditInvoice = { inv ->
+                                        requireManagerFace(ProtectedScope.EDITING) { editingInvoice = inv }
+                                    },
                                     onOpenPayment = { activeReceiptPayment = it }
                                 )
                             }
@@ -731,11 +876,17 @@ private fun AuthenticatedCashierApp(
                                 payments = payments,
                                 products = products,
                                 onOpenInvoice = { activeReceiptInvoice = it },
-                                onEditInvoice = { editingInvoice = it },
+                                onEditInvoice = { inv ->
+                                    requireManagerFace(ProtectedScope.EDITING) { editingInvoice = inv }
+                                },
                                 onOpenPayment = { activeReceiptPayment = it },
                                 onOpenExpense = { activeExpenseVoucher = it },
                                 onAddExpense = viewModel::addExpense,
-                                onDeleteExpense = viewModel::deleteExpense,
+                                onDeleteExpense = { id ->
+                                    requireManagerFace(ProtectedScope.EDITING) {
+                                        viewModel.deleteExpense(id)
+                                    }
+                                },
                                 onPrintReportPdf = { label, invs, exps ->
                                     viewModel.printReportPdf(context, label, invs, exps)
                                 },
@@ -761,8 +912,16 @@ private fun AuthenticatedCashierApp(
                                     localBackupsCount = localBackups.size,
                                     onSaveStoreSettings = viewModel::saveStoreSettings,
                                     onUpdatePrefs = viewModel::updateBackupPreferences,
-                                    onBulkUpdatePrices = viewModel::bulkUpdatePrices,
-                                    onAddStarterProducts = viewModel::addStarterProducts,
+                                    onBulkUpdatePrices = { updates, done ->
+                                        requireManagerFace(ProtectedScope.EDITING) {
+                                            viewModel.bulkUpdatePrices(updates, done)
+                                        }
+                                    },
+                                    onAddStarterProducts = {
+                                        requireManagerFace(ProtectedScope.EDITING) {
+                                            viewModel.addStarterProducts()
+                                        }
+                                    },
                                     onOpenInventory = { secondaryScreen = SecondaryScreen.INVENTORY },
                                     onOpenBackup = { secondaryScreen = SecondaryScreen.BACKUP },
                                     onOpenTeamSync = { showTeamSyncSheet = true },
@@ -783,17 +942,33 @@ private fun AuthenticatedCashierApp(
                                     onOpenCustomerMaintenance = { showCustomerMaintenanceSheet = true },
                                     onExportPdfToUri = viewModel::exportManualPdfToUri,
                                     onExportExcelToUri = viewModel::exportManualExcelToUri,
-                                    onRestoreFromUri = viewModel::restoreFromUri,
+                                    onRestoreFromUri = { uri ->
+                                        requireManagerFace(ProtectedScope.APP_SETTINGS) {
+                                            viewModel.restoreFromUri(uri)
+                                        }
+                                    },
                                     onPrintFullBackupPdf = { viewModel.printFullBackupPdf(context) },
-                                    onResetReportPeriod = viewModel::resetReportPeriodToNow,
-                                    onClearLocalInvoices = viewModel::clearLocalInvoicesOnly,
+                                    onResetReportPeriod = {
+                                        requireManagerFace(ProtectedScope.APP_SETTINGS) {
+                                            viewModel.resetReportPeriodToNow()
+                                        }
+                                    },
+                                    onClearLocalInvoices = {
+                                        requireManagerFace(ProtectedScope.APP_SETTINGS) {
+                                            viewModel.clearLocalInvoicesOnly()
+                                        }
+                                    },
                                     onRequestSignIn = onRequestSignIn,
                                     onSignOut = {
                                         signOut(context = context, credentialManager = credentialManager, scope = scope)
-                                    }
+                                    },
+                                    managerUnlockUntilMillis = managerUnlockUntilMillis,
+                                    onRequireManagerAuth = requireManagerFace,
+                                    onLockManagerNow = { viewModel.lockManagerSession() }
                                 )
                             }
                         }
+                    }
                     }
                     }
                 }
@@ -880,7 +1055,9 @@ private fun AuthenticatedCashierApp(
                     showTeamSyncSheet = false
                 }
             },
+            onUpdateMemberPermissions = viewModel::updateTeamMemberPermissions,
             onRemoveMember = { uid -> viewModel.removeTeamMember(uid) },
+            onRequireManagerAuth = requireManagerFace,
             onRequestSignIn = {
                 showTeamSyncSheet = false
                 onRequestSignIn()
@@ -1012,12 +1189,20 @@ private fun AuthenticatedCashierApp(
             customers = customers,
             currency = store.currency,
             isBusy = isBusy,
-            onSaveCustomer = viewModel::saveCustomer,
+            onSaveCustomer = { cust, done ->
+                requireManagerFace(ProtectedScope.EDITING) {
+                    viewModel.saveCustomer(cust, done)
+                }
+            },
             onMergeCustomers = { primary, duplicates ->
-                viewModel.mergeDuplicateCustomers(primary, duplicates)
+                requireManagerFace(ProtectedScope.EDITING) {
+                    viewModel.mergeDuplicateCustomers(primary, duplicates)
+                }
             },
             onDeleteCustomersBatch = { ids ->
-                viewModel.deleteCustomersBatch(ids)
+                requireManagerFace(ProtectedScope.EDITING) {
+                    viewModel.deleteCustomersBatch(ids)
+                }
             },
             onDismiss = { showCustomerMaintenanceSheet = false }
         )
@@ -1031,12 +1216,16 @@ private fun AuthenticatedCashierApp(
             onShareWhatsapp = { viewModel.shareInvoiceOnWhatsapp(inv) },
             onSendTelegram = { viewModel.sendInvoiceToTelegram(inv) },
             onEdit = {
-                activeReceiptInvoice = null
-                editingInvoice = inv
+                requireManagerFace(ProtectedScope.EDITING) {
+                    activeReceiptInvoice = null
+                    editingInvoice = inv
+                }
             },
             onVoid = {
-                viewModel.voidInvoice(inv) {
-                    activeReceiptInvoice = null
+                requireManagerFace(ProtectedScope.EDITING) {
+                    viewModel.voidInvoice(inv) {
+                        activeReceiptInvoice = null
+                    }
                 }
             },
             onDismiss = { activeReceiptInvoice = null }
@@ -1058,13 +1247,17 @@ private fun AuthenticatedCashierApp(
                 }
             },
             onEdit = {
-                activeReceiptPayment = null
-                editingReceiptPayment = latestPayment
+                requireManagerFace(ProtectedScope.EDITING) {
+                    activeReceiptPayment = null
+                    editingReceiptPayment = latestPayment
+                }
             },
             onDelete = if (isLocalMode) {
                 {
-                    activeReceiptPayment = null
-                    deletingReceiptPayment = latestPayment
+                    requireManagerFace(ProtectedScope.EDITING) {
+                        activeReceiptPayment = null
+                        deletingReceiptPayment = latestPayment
+                    }
                 }
             } else null,
             onDismiss = { activeReceiptPayment = null }
@@ -1132,12 +1325,16 @@ private fun AuthenticatedCashierApp(
                 }
             },
             onEdit = {
-                activeExpenseVoucher = null
-                editingExpenseVoucher = latestExp
+                requireManagerFace(ProtectedScope.EDITING) {
+                    activeExpenseVoucher = null
+                    editingExpenseVoucher = latestExp
+                }
             },
             onDelete = {
-                activeExpenseVoucher = null
-                deletingExpenseVoucher = latestExp
+                requireManagerFace(ProtectedScope.EDITING) {
+                    activeExpenseVoucher = null
+                    deletingExpenseVoucher = latestExp
+                }
             },
             onDismiss = { activeExpenseVoucher = null }
         )
@@ -1213,8 +1410,10 @@ private fun AuthenticatedCashierApp(
                 activeReceiptInvoice = inv
             },
             onEditInvoice = { inv ->
-                inspectingGlobalCustomer = null
-                editingInvoice = inv
+                requireManagerFace(ProtectedScope.EDITING) {
+                    inspectingGlobalCustomer = null
+                    editingInvoice = inv
+                }
             },
             onOpenPayment = { p ->
                 inspectingGlobalCustomer = null
@@ -1251,11 +1450,23 @@ private fun AuthenticatedCashierApp(
             products = products,
             currency = store.currency,
             onSave = { updated ->
-                viewModel.bulkUpdatePrices(updated) {
-                    showQuickBulkPricesSheet = false
+                requireManagerFace(ProtectedScope.EDITING) {
+                    viewModel.bulkUpdatePrices(updated) {
+                        showQuickBulkPricesSheet = false
+                    }
                 }
             },
             onDismiss = { showQuickBulkPricesSheet = false }
+        )
+    }
+
+    enrollPromptState?.let { (missingScope, pendingAction) ->
+        ManagerFaceEnrollDialog(
+            scope = missingScope,
+            isJoinedSeller = viewModel.isJoinedSeller,
+            onOpenSecuritySettings = { ManagerBiometricAuth.openSecuritySettings(context) },
+            onContinueOnceForOwner = { pendingAction() },
+            onDismiss = { enrollPromptState = null }
         )
     }
 }

@@ -414,6 +414,46 @@ class CashierRepository(
         }
     }
 
+    suspend fun updateMemberPermissions(
+        workspaceUid: String,
+        member: StoreMember
+    ): Result<Unit> {
+        val targetOwnerUid = resolveWorkspaceUid(workspaceUid)
+        var path = "users/$targetOwnerUid/members/${member.uid}"
+        return try {
+            val uid = requireUserId()
+            require(uid == targetOwnerUid) { "تعديل صلاحيات الفريق متاح لصاحب المحل فقط." }
+            require(member.uid.isNotBlank() && member.uid != targetOwnerUid) { "بيانات العضو غير صالحة." }
+            val safeRole = if (member.role in setOf("MANAGER", "SELLER", "VIEWER")) {
+                member.role
+            } else {
+                "SELLER"
+            }
+            val ref = userDoc(targetOwnerUid).collection("members").document(member.uid)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "role" to safeRole,
+                    "active" to member.active,
+                    "canSell" to member.canSell,
+                    "canEditInvoices" to member.canEditInvoices,
+                    "canManageProducts" to member.canManageProducts,
+                    "canManageCustomers" to member.canManageCustomers,
+                    "canManageExpenses" to member.canManageExpenses,
+                    "canCollectPayments" to member.canCollectPayments,
+                    "canViewReports" to member.canViewReports,
+                    "requireManagerBiometric" to member.requireManagerBiometric
+                )
+            ).awaitQueuedOrOnline()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun removeMember(workspaceUid: String, memberUid: String): Result<Unit> {
         val targetOwnerUid = resolveWorkspaceUid(workspaceUid)
         var path = "users/$targetOwnerUid/members/$memberUid"

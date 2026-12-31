@@ -176,6 +176,45 @@ class CashierViewModel(
             MutableStateFlow<List<StoreMember>>(emptyList()).asStateFlow()
         }
 
+    private fun checkMemberPermission(labelAr: String, predicate: (StoreMember) -> Boolean): Boolean {
+        if (!isJoinedSeller || repository == null) return true
+        val me = teamMembersState.value.firstOrNull { it.uid == authUserId } ?: return true
+        if (!me.active) {
+            emitMsg("تم إيقاف حسابك مؤقتاً من قبل صاحب المحل.", true)
+            return false
+        }
+        if (!predicate(me)) {
+            emitMsg("لا تملك صلاحية «$labelAr». تواصل مع صاحب المحل لتعديل صلاحياتك.", true)
+            return false
+        }
+        return true
+    }
+
+    private val _managerUnlockUntilMillis = MutableStateFlow(0L)
+    val managerUnlockUntilMillis: StateFlow<Long> = _managerUnlockUntilMillis.asStateFlow()
+
+    fun isManagerUnlocked(): Boolean = System.currentTimeMillis() < _managerUnlockUntilMillis.value
+
+    fun grantManagerUnlock(durationMinutes: Int) {
+        val clamped = durationMinutes.coerceIn(0, 60)
+        _managerUnlockUntilMillis.value = if (clamped == 0) {
+            0L
+        } else {
+            System.currentTimeMillis() + clamped * 60_000L
+        }
+    }
+
+    fun lockManagerSession() {
+        _managerUnlockUntilMillis.value = 0L
+        emitMsg("تم قفل وضع المدير. ستُطلب بصمة الوجه عند أي تعديل قادم.")
+    }
+
+    fun currentMemberRequiresFace(): Boolean {
+        if (!isJoinedSeller || repository == null) return true
+        val me = teamMembersState.value.firstOrNull { it.uid == authUserId } ?: return true
+        return me.requiresManagerFace()
+    }
+
     val backupPrefs: StateFlow<BackupPreferences> = backupSettingsStore.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), BackupPreferences())
 
@@ -439,6 +478,7 @@ class CashierViewModel(
         invoiceKind: InvoiceKind = _invoiceKind.value,
         onDone: () -> Unit
     ) {
+        if (!checkMemberPermission("إنشاء الفواتير") { it.effectiveCanSell() }) return
         val items = _cartItems.value
         if (items.isEmpty()) {
             emitMsg("السلة فارغة — أضف صنفاً أولاً.", true)
@@ -509,6 +549,7 @@ class CashierViewModel(
     }
 
     fun saveProduct(product: PoultryProduct, onDone: () -> Unit) {
+        if (!checkMemberPermission("إدارة الأصناف والأسعار") { it.effectiveCanManageProducts() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository?.saveProduct(product, effectiveWorkspaceUid)
@@ -523,6 +564,7 @@ class CashierViewModel(
     }
 
     fun deleteProduct(productId: String) {
+        if (!checkMemberPermission("حذف الأصناف") { it.effectiveCanManageProducts() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository?.deleteProduct(productId, effectiveWorkspaceUid)
@@ -536,6 +578,7 @@ class CashierViewModel(
     }
 
     fun bulkUpdatePrices(updates: List<PoultryProduct>, onDone: () -> Unit) {
+        if (!checkMemberPermission("تعديل أسعار الأصناف") { it.effectiveCanManageProducts() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository?.bulkUpdatePrices(updates, effectiveWorkspaceUid)
@@ -550,6 +593,7 @@ class CashierViewModel(
     }
 
     fun addStarterProducts() {
+        if (!checkMemberPermission("إدارة الأصناف والأسعار") { it.effectiveCanManageProducts() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository?.addStarterProducts(effectiveWorkspaceUid)
@@ -569,6 +613,7 @@ class CashierViewModel(
         newCostPerKg: Double,
         onDone: () -> Unit
     ) {
+        if (!checkMemberPermission("إدارة المخزون والوارد") { it.effectiveCanManageProducts() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository?.recordIncomingShipment(product, addedBirds, addedKg, newCostPerKg, effectiveWorkspaceUid)
@@ -589,6 +634,7 @@ class CashierViewModel(
         notes: String,
         onDone: () -> Unit
     ) {
+        if (!checkMemberPermission("تسجيل النافق والمصروفات") { it.effectiveCanManageExpenses() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val sellerName = activeSellerName()
@@ -608,6 +654,7 @@ class CashierViewModel(
     }
 
     fun saveCustomerAndSelect(customer: Customer, onSavedId: (String) -> Unit) {
+        if (!checkMemberPermission("إدارة العملاء والموردين") { it.effectiveCanManageCustomers() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository?.saveCustomer(customer, effectiveWorkspaceUid)
@@ -622,6 +669,7 @@ class CashierViewModel(
     }
 
     fun deleteCustomer(customerId: String) {
+        if (!checkMemberPermission("حذف العملاء") { it.effectiveCanManageCustomers() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository?.deleteCustomer(customerId, effectiveWorkspaceUid)
@@ -635,6 +683,7 @@ class CashierViewModel(
     }
 
     fun deleteCustomersBatch(customerIds: List<String>, onDone: () -> Unit = {}) {
+        if (!checkMemberPermission("حذف العملاء") { it.effectiveCanManageCustomers() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository?.deleteCustomersBatch(customerIds, effectiveWorkspaceUid)
@@ -653,6 +702,7 @@ class CashierViewModel(
         duplicates: List<Customer>,
         onDone: () -> Unit = {}
     ) {
+        if (!checkMemberPermission("دمج حسابات العملاء") { it.effectiveCanManageCustomers() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository?.mergeDuplicateCustomers(primary, duplicates, effectiveWorkspaceUid)
@@ -689,6 +739,7 @@ class CashierViewModel(
         notes: String,
         onDone: () -> Unit
     ) {
+        if (!checkMemberPermission("تحصيل الدفعات وصرف الموردين") { it.effectiveCanCollectPayments() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val sellerName = activeSellerName()
@@ -720,6 +771,7 @@ class CashierViewModel(
     }
 
     fun voidInvoice(invoice: Invoice, onDone: () -> Unit) {
+        if (!checkMemberPermission("إلغاء الفواتير") { it.effectiveCanEditInvoices() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository?.voidInvoice(invoice, currentProducts(), effectiveWorkspaceUid)
@@ -742,6 +794,7 @@ class CashierViewModel(
         notes: String,
         onDone: (Invoice) -> Unit = {}
     ) {
+        if (!checkMemberPermission("تعديل الفواتير") { it.effectiveCanEditInvoices() }) return
         val isPurchase = original.invoiceKindEnum() == InvoiceKind.PURCHASE
         val subtotal = com.example.data.roundMoney(updatedItems.sumOf { it.netWeightKg * it.pricePerKg })
         val safeDiscount = com.example.data.roundMoney(discount.coerceIn(0.0, subtotal))
@@ -781,6 +834,7 @@ class CashierViewModel(
     }
 
     fun addExpense(title: String, category: ExpenseCategory, amount: Double, notes: String, onDone: () -> Unit) {
+        if (!checkMemberPermission("تسجيل المصروفات") { it.effectiveCanManageExpenses() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val sellerName = activeSellerName()
@@ -803,6 +857,7 @@ class CashierViewModel(
         notes: String,
         onDone: () -> Unit
     ) {
+        if (!checkMemberPermission("تعديل المصروفات") { it.effectiveCanManageExpenses() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository?.updateExpense(
@@ -831,6 +886,7 @@ class CashierViewModel(
     }
 
     fun deleteExpense(expenseId: String) {
+        if (!checkMemberPermission("حذف المصروفات") { it.effectiveCanManageExpenses() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository?.deleteExpense(expenseId, effectiveWorkspaceUid)
@@ -863,6 +919,7 @@ class CashierViewModel(
         newNotes: String,
         onDone: () -> Unit
     ) {
+        if (!checkMemberPermission("تعديل سندات القبض والصرف") { it.effectiveCanCollectPayments() }) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository?.updateCustomerPayment(
@@ -1398,6 +1455,19 @@ class CashierViewModel(
             }
             emitMsg("تمت العودة إلى متجرك الخاص.")
             onDone()
+        }
+    }
+
+    fun updateTeamMemberPermissions(member: StoreMember) {
+        val repo = repository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repo.updateMemberPermissions(effectiveWorkspaceUid, member)
+            _isBusy.value = false
+            res.onSuccess {
+                val statusLabel = if (member.active) member.roleEnum().labelAr else "موقوف مؤقتاً"
+                emitMsg("تم حفظ صلاحيات ${member.displayName.ifBlank { "العضو" }} ($statusLabel) بنجاح.")
+            }.onFailure { emitMsg(friendlyError(it), true) }
         }
     }
 

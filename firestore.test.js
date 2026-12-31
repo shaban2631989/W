@@ -495,3 +495,145 @@ test("Multi-phone team invite and authorized seller synchronization rules", asyn
   );
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("invoices").get());
 });
+
+test("Team member granular permissions, self-escalation guard, and suspension enforcement", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 10000);
+  const CODE = "TEAM77XY";
+
+  await assertSucceeds(
+    aliceDb.collection("store_invites").doc(CODE).set({
+      ownerUid: ALICE_UID,
+      storeName: "محل النور للدواجن",
+      inviteCode: CODE,
+      active: true,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Seed a product under Alice's store
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("products").doc("prod_1").set({
+      name: "فراخ بيضاء",
+      category: "WHITE",
+      retailPricePerKg: 95,
+      wholesalePricePerKg: 88,
+      costPerKg: 80,
+      stockBirds: 50,
+      stockKg: 100,
+      lowStockBirds: 10,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Joining seller cannot self-assign custom permissions on create
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("members").doc(BOB_UID).set({
+      uid: BOB_UID,
+      displayName: "بائع ذكي",
+      role: "SELLER",
+      inviteCode: CODE,
+      active: true,
+      canEditInvoices: true,
+      canManageProducts: true,
+      joinedAt: past,
+    })
+  );
+
+  // Bob joins normally
+  const bobMemberRef = aliceDb.collection("users").doc(ALICE_UID).collection("members").doc(BOB_UID);
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("members").doc(BOB_UID).set({
+      uid: BOB_UID,
+      displayName: "بائع ١",
+      email: "bob@example.com",
+      role: "SELLER",
+      inviteCode: CODE,
+      active: true,
+      joinedAt: past,
+    })
+  );
+
+  // Bob cannot modify his own permissions
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("members").doc(BOB_UID).update({
+      role: "MANAGER",
+      canManageProducts: true,
+    })
+  );
+
+  // Owner updates Bob to restricted SELLER (canSell=true, canManageProducts=false, canManageExpenses=false)
+  await assertSucceeds(
+    bobMemberRef.update({
+      role: "SELLER",
+      active: true,
+      canSell: true,
+      canEditInvoices: false,
+      canManageProducts: false,
+      canManageCustomers: true,
+      canManageExpenses: false,
+      canCollectPayments: true,
+      canViewReports: false,
+      requireManagerBiometric: true,
+    })
+  );
+
+  // Restricted seller CAN decrement stock during a sale
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("products").doc("prod_1").update({
+      stockBirds: 48,
+      stockKg: 96,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Restricted seller CANNOT change product price or create expenses
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("products").doc("prod_1").update({
+      retailPricePerKg: 50,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("expenses").doc("exp_bob").set({
+      title: "مصروف غير مصرح",
+      category: "OTHER",
+      amount: 100,
+      mortalityBirds: 0,
+      mortalityKg: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Owner downgrades Bob to VIEWER (read-only)
+  await assertSucceeds(
+    bobMemberRef.update({
+      role: "VIEWER",
+      canSell: false,
+      canEditInvoices: false,
+      canManageProducts: false,
+      canManageCustomers: false,
+      canManageExpenses: false,
+      canCollectPayments: false,
+      canViewReports: true,
+    })
+  );
+  await assertSucceeds(bobDb.collection("users").doc(ALICE_UID).collection("products").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("products").doc("prod_1").update({
+      stockBirds: 47,
+      stockKg: 94,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner suspends Bob (active = false); Bob loses read access to store data, can still read own member doc
+  await assertSucceeds(bobMemberRef.update({ active: false }));
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("products").get());
+  await assertSucceeds(bobDb.collection("users").doc(ALICE_UID).collection("members").doc(BOB_UID).get());
+});
+

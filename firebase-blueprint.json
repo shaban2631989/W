@@ -149,15 +149,23 @@
     },
     "StoreMember": {
       "title": "StoreMember",
-      "description": "Authorized team seller member within a store workspace",
+      "description": "Authorized team member with role and granular permissions within a store workspace",
       "type": "object",
       "properties": {
         "uid": { "type": "string" },
         "displayName": { "type": "string" },
         "email": { "type": "string" },
-        "role": { "type": "string", "enum": ["OWNER", "SELLER"] },
+        "role": { "type": "string", "enum": ["OWNER", "MANAGER", "SELLER", "VIEWER"] },
         "inviteCode": { "type": "string" },
         "active": { "type": "boolean" },
+        "canSell": { "type": "boolean" },
+        "canEditInvoices": { "type": "boolean" },
+        "canManageProducts": { "type": "boolean" },
+        "canManageCustomers": { "type": "boolean" },
+        "canManageExpenses": { "type": "boolean" },
+        "canCollectPayments": { "type": "boolean" },
+        "canViewReports": { "type": "boolean" },
+        "requireManagerBiometric": { "type": "boolean" },
         "joinedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "role", "inviteCode", "active", "joinedAt"]

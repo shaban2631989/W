@@ -322,6 +322,21 @@ data class StoreInvite(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+enum class TeamRole(
+    val labelAr: String,
+    val descriptionAr: String
+) {
+    OWNER("المالك", "صلاحية كاملة على جميع أقسام المتجر والفريق"),
+    MANAGER("مدير", "إدارة البيع والأصناف والعملاء والمصروفات والتقارير"),
+    SELLER("بائع", "البيع السريع وإدارة العملاء وتحصيل الدفعات"),
+    VIEWER("مشاهد", "عرض البيانات فقط بدون تعديل أو إضافة");
+
+    companion object {
+        fun fromRaw(raw: String?): TeamRole =
+            enumValues<TeamRole>().firstOrNull { it.name == raw } ?: SELLER
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class StoreMember(
@@ -329,12 +344,91 @@ data class StoreMember(
     val uid: String = "",
     val displayName: String = "",
     val email: String = "",
-    val role: String = "SELLER",
+    val role: String = TeamRole.SELLER.name,
     val inviteCode: String = "",
     val active: Boolean = true,
+    val canSell: Boolean = true,
+    val canEditInvoices: Boolean = false,
+    val canManageProducts: Boolean = false,
+    val canManageCustomers: Boolean = true,
+    val canManageExpenses: Boolean = false,
+    val canCollectPayments: Boolean = true,
+    val canViewReports: Boolean = false,
+    val requireManagerBiometric: Boolean = true,
     @ServerTimestamp val joinedAt: Timestamp? = null
 ) {
-    fun isStoreOwnerRole(): Boolean = role == "OWNER"
+    fun roleEnum(): TeamRole = TeamRole.fromRaw(role)
+    fun isStoreOwnerRole(): Boolean = role == TeamRole.OWNER.name
+    fun requiresManagerFace(): Boolean = !isStoreOwnerRole() && requireManagerBiometric
+
+    fun effectiveCanSell(): Boolean = isStoreOwnerRole() || (active && canSell)
+    fun effectiveCanEditInvoices(): Boolean = isStoreOwnerRole() || (active && canEditInvoices)
+    fun effectiveCanManageProducts(): Boolean = isStoreOwnerRole() || (active && canManageProducts)
+    fun effectiveCanManageCustomers(): Boolean = isStoreOwnerRole() || (active && canManageCustomers)
+    fun effectiveCanManageExpenses(): Boolean = isStoreOwnerRole() || (active && canManageExpenses)
+    fun effectiveCanCollectPayments(): Boolean = isStoreOwnerRole() || (active && canCollectPayments)
+    fun effectiveCanViewReports(): Boolean = isStoreOwnerRole() || (active && canViewReports)
+
+    fun enabledPermissionsCount(): Int =
+        listOf(
+            canSell,
+            canEditInvoices,
+            canManageProducts,
+            canManageCustomers,
+            canManageExpenses,
+            canCollectPayments,
+            canViewReports
+        ).count { it }
+
+    companion object {
+        fun presetForRole(base: StoreMember, role: TeamRole): StoreMember = when (role) {
+            TeamRole.OWNER -> base.copy(
+                role = role.name,
+                active = true,
+                canSell = true,
+                canEditInvoices = true,
+                canManageProducts = true,
+                canManageCustomers = true,
+                canManageExpenses = true,
+                canCollectPayments = true,
+                canViewReports = true,
+                requireManagerBiometric = false
+            )
+            TeamRole.MANAGER -> base.copy(
+                role = role.name,
+                canSell = true,
+                canEditInvoices = true,
+                canManageProducts = true,
+                canManageCustomers = true,
+                canManageExpenses = true,
+                canCollectPayments = true,
+                canViewReports = true,
+                requireManagerBiometric = true
+            )
+            TeamRole.SELLER -> base.copy(
+                role = role.name,
+                canSell = true,
+                canEditInvoices = false,
+                canManageProducts = false,
+                canManageCustomers = true,
+                canManageExpenses = false,
+                canCollectPayments = true,
+                canViewReports = false,
+                requireManagerBiometric = true
+            )
+            TeamRole.VIEWER -> base.copy(
+                role = role.name,
+                canSell = false,
+                canEditInvoices = false,
+                canManageProducts = false,
+                canManageCustomers = false,
+                canManageExpenses = false,
+                canCollectPayments = false,
+                canViewReports = true,
+                requireManagerBiometric = true
+            )
+        }
+    }
 }
 
 data class LocalBackupEntry(

@@ -4,6 +4,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- Support tablets, foldables, ChromeOS, and Android TV devices without requiring phone hardware -->
     <uses-feature
@@ -17,6 +18,9 @@
         android:required="false" />
     <uses-feature
         android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.biometrics.face"
         android:required="false" />
 
     <queries>
