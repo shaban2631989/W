@@ -85,10 +85,23 @@ data class CashierWindowSession(
     val saleType: SaleType = SaleType.RETAIL,
     val invoiceKind: InvoiceKind = InvoiceKind.SALE,
     val cartItems: List<CartItem> = emptyList(),
-    val selectedCustomerId: String? = null
+    val selectedCustomerId: String? = null,
+    val productSearchQuery: String = "",
+    val checkoutOpen: Boolean = false,
+    val paymentMethod: PaymentMethod = PaymentMethod.CASH,
+    val paidStr: String = "",
+    val notes: String = "",
+    val dueDateMs: Long? = null
 ) {
     val labelAr: String get() = "نافذة ${index + 1}"
     val hasActiveCart: Boolean get() = cartItems.isNotEmpty()
+    val hasPendingEdits: Boolean
+        get() = cartItems.isNotEmpty() ||
+            !selectedCustomerId.isNullOrBlank() ||
+            paidStr.isNotBlank() ||
+            notes.isNotBlank() ||
+            dueDateMs != null ||
+            paymentMethod != PaymentMethod.CASH
 }
 
 sealed interface AppBannerEvent {
@@ -455,6 +468,10 @@ class CashierViewModel(
         _activeWindowIndex.value = index.coerceIn(0, MAX_CASHIER_WINDOWS - 1)
     }
 
+    fun updateActiveWindow(transform: (CashierWindowSession) -> CashierWindowSession) {
+        updateWindow(_activeWindowIndex.value, transform)
+    }
+
     fun setSelectedCustomerId(customerId: String?) {
         updateWindow(_activeWindowIndex.value) { it.copy(selectedCustomerId = customerId) }
     }
@@ -503,7 +520,11 @@ class CashierViewModel(
 
     fun removeCartItem(localId: String) {
         updateWindow(_activeWindowIndex.value) { win ->
-            win.copy(cartItems = win.cartItems.filterNot { it.localId == localId })
+            val updated = win.cartItems.filterNot { it.localId == localId }
+            win.copy(
+                cartItems = updated,
+                checkoutOpen = if (updated.isEmpty()) false else win.checkoutOpen
+            )
         }
     }
 
@@ -515,7 +536,15 @@ class CashierViewModel(
 
     fun clearCart() {
         updateWindow(_activeWindowIndex.value) {
-            it.copy(cartItems = emptyList(), selectedCustomerId = null)
+            it.copy(
+                cartItems = emptyList(),
+                selectedCustomerId = null,
+                checkoutOpen = false,
+                paymentMethod = PaymentMethod.CASH,
+                paidStr = "",
+                notes = "",
+                dueDateMs = null
+            )
         }
     }
 
@@ -596,7 +625,16 @@ class CashierViewModel(
             _isBusy.value = false
             result.onSuccess { savedInvoice ->
                 updateWindow(targetWindowIndex) {
-                    it.copy(cartItems = emptyList(), selectedCustomerId = null)
+                    it.copy(
+                        cartItems = emptyList(),
+                        selectedCustomerId = null,
+                        productSearchQuery = "",
+                        checkoutOpen = false,
+                        paymentMethod = PaymentMethod.CASH,
+                        paidStr = "",
+                        notes = "",
+                        dueDateMs = null
+                    )
                 }
                 onDone()
                 val label = if (invoiceKind == InvoiceKind.PURCHASE) "فاتورة شراء" else "فاتورة بيع"
