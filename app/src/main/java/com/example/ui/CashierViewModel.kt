@@ -80,6 +80,17 @@ import java.util.UUID
 
 enum class BackupFileFormat { PDF, EXCEL, BOTH }
 
+data class CashierWindowSession(
+    val index: Int,
+    val saleType: SaleType = SaleType.RETAIL,
+    val invoiceKind: InvoiceKind = InvoiceKind.SALE,
+    val cartItems: List<CartItem> = emptyList(),
+    val selectedCustomerId: String? = null
+) {
+    val labelAr: String get() = "نافذة ${index + 1}"
+    val hasActiveCart: Boolean get() = cartItems.isNotEmpty()
+}
+
 sealed interface AppBannerEvent {
     data class Message(val text: String, val isError: Boolean = false) : AppBannerEvent
     data class OpenInvoiceReceipt(val invoice: Invoice, val autoPromptWhatsapp: Boolean) : AppBannerEvent
@@ -300,15 +311,38 @@ class CashierViewModel(
         )
     )
 
-    private var userManuallyChangedSaleType = false
-    private val _saleType = MutableStateFlow(SaleType.RETAIL)
-    val saleType: StateFlow<SaleType> = _saleType.asStateFlow()
+    private val customizedWindowSaleTypes = mutableSetOf<Int>()
+    private val _activeWindowIndex = MutableStateFlow(0)
+    val activeWindowIndex: StateFlow<Int> = _activeWindowIndex.asStateFlow()
 
-    private val _invoiceKind = MutableStateFlow(InvoiceKind.SALE)
-    val invoiceKind: StateFlow<InvoiceKind> = _invoiceKind.asStateFlow()
+    private val _windows = MutableStateFlow(
+        List(MAX_CASHIER_WINDOWS) { CashierWindowSession(index = it) }
+    )
+    val windows: StateFlow<List<CashierWindowSession>> = _windows.asStateFlow()
 
-    private val _cartItems = MutableStateFlow<List<CartItem>>(emptyList())
-    val cartItems: StateFlow<List<CartItem>> = _cartItems.asStateFlow()
+    val activeWindow: StateFlow<CashierWindowSession> = combine(_windows, _activeWindowIndex) { list, idx ->
+        list.getOrElse(idx) { list.first() }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, CashierWindowSession(index = 0))
+
+    val saleType: StateFlow<SaleType> = activeWindow
+        .map { it.saleType }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SaleType.RETAIL)
+
+    val invoiceKind: StateFlow<InvoiceKind> = activeWindow
+        .map { it.invoiceKind }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, InvoiceKind.SALE)
+
+    val cartItems: StateFlow<List<CartItem>> = activeWindow
+        .map { it.cartItems }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val selectedCustomerId: StateFlow<String?> = activeWindow
+        .map { it.selectedCustomerId }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -322,8 +356,10 @@ class CashierViewModel(
     init {
         viewModelScope.launch {
             val saved = backupSettingsStore.getCurrent().defaultSaleTypeEnum()
-            if (!userManuallyChangedSaleType) {
-                _saleType.value = saved
+            _windows.value = _windows.value.map { session ->
+                if (session.index !in customizedWindowSaleTypes && session.cartItems.isEmpty()) {
+                    session.copy(saleType = saved)
+                } else session
             }
             refreshLocalBackups()
         }
@@ -403,13 +439,34 @@ class CashierViewModel(
     private fun currentPayments(): List<CustomerPayment> =
         (paymentsState.value as? UiState.Success)?.data ?: emptyList()
 
+    private fun updateWindow(index: Int, transform: (CashierWindowSession) -> CashierWindowSession) {
+        val safeIdx = index.coerceIn(0, MAX_CASHIER_WINDOWS - 1)
+        _windows.value = _windows.value.mapIndexed { i, w ->
+            if (i == safeIdx) transform(w) else w
+        }
+    }
+
+    private fun currentWindowSession(): CashierWindowSession {
+        val idx = _activeWindowIndex.value.coerceIn(0, MAX_CASHIER_WINDOWS - 1)
+        return _windows.value.getOrElse(idx) { _windows.value.first() }
+    }
+
+    fun selectWindow(index: Int) {
+        _activeWindowIndex.value = index.coerceIn(0, MAX_CASHIER_WINDOWS - 1)
+    }
+
+    fun setSelectedCustomerId(customerId: String?) {
+        updateWindow(_activeWindowIndex.value) { it.copy(selectedCustomerId = customerId) }
+    }
+
     fun setSaleType(type: SaleType) {
-        userManuallyChangedSaleType = true
-        _saleType.value = type
+        val idx = _activeWindowIndex.value.coerceIn(0, MAX_CASHIER_WINDOWS - 1)
+        customizedWindowSaleTypes.add(idx)
+        updateWindow(idx) { it.copy(saleType = type) }
     }
 
     fun setInvoiceKind(kind: InvoiceKind) {
-        _invoiceKind.value = kind
+        updateWindow(_activeWindowIndex.value) { it.copy(invoiceKind = kind) }
     }
 
     fun addCartItem(
@@ -439,22 +496,27 @@ class CashierViewModel(
             pricePerKg = pricePerKg.coerceAtLeast(0.0),
             costPerKg = product.costPerKg
         )
-        _cartItems.value = _cartItems.value + item
+        val idx = _activeWindowIndex.value
+        updateWindow(idx) { it.copy(cartItems = it.cartItems + item) }
         emitMsg("تمت إضافة ${product.name} (${String.format(Locale.US, "%.2f", netWeightKg)} كجم) إلى السلة.")
     }
 
     fun removeCartItem(localId: String) {
-        _cartItems.value = _cartItems.value.filterNot { it.localId == localId }
+        updateWindow(_activeWindowIndex.value) { win ->
+            win.copy(cartItems = win.cartItems.filterNot { it.localId == localId })
+        }
     }
 
     fun updateCartItem(updated: CartItem) {
-        _cartItems.value = _cartItems.value.map {
-            if (it.localId == updated.localId) updated else it
+        updateWindow(_activeWindowIndex.value) { win ->
+            win.copy(cartItems = win.cartItems.map { if (it.localId == updated.localId) updated else it })
         }
     }
 
     fun clearCart() {
-        _cartItems.value = emptyList()
+        updateWindow(_activeWindowIndex.value) {
+            it.copy(cartItems = emptyList(), selectedCustomerId = null)
+        }
     }
 
     private fun generateInvoiceNumber(prefix: String, kind: InvoiceKind): String {
@@ -475,11 +537,14 @@ class CashierViewModel(
         discount: Double,
         paidAmount: Double,
         notes: String,
-        invoiceKind: InvoiceKind = _invoiceKind.value,
+        invoiceKind: InvoiceKind = currentWindowSession().invoiceKind,
         onDone: () -> Unit
     ) {
         if (!checkMemberPermission("إنشاء الفواتير") { it.effectiveCanSell() }) return
-        val items = _cartItems.value
+        val targetWindowIndex = _activeWindowIndex.value.coerceIn(0, MAX_CASHIER_WINDOWS - 1)
+        val windowSnapshot = currentWindowSession()
+        val items = windowSnapshot.cartItems
+        val windowSaleType = windowSnapshot.saleType
         if (items.isEmpty()) {
             emitMsg("السلة فارغة — أضف صنفاً أولاً.", true)
             return
@@ -503,7 +568,7 @@ class CashierViewModel(
                 repository.createInvoice(
                     invoiceNumber = invNo,
                     invoiceKind = invoiceKind,
-                    saleType = _saleType.value,
+                    saleType = windowSaleType,
                     customer = customer,
                     paymentMethod = paymentMethod,
                     cartItems = items,
@@ -518,7 +583,7 @@ class CashierViewModel(
                 checkNotNull(localStore).createInvoice(
                     invoiceNumber = invNo,
                     invoiceKind = invoiceKind,
-                    saleType = _saleType.value,
+                    saleType = windowSaleType,
                     customer = customer,
                     paymentMethod = paymentMethod,
                     cartItems = items,
@@ -530,7 +595,9 @@ class CashierViewModel(
             }
             _isBusy.value = false
             result.onSuccess { savedInvoice ->
-                _cartItems.value = emptyList()
+                updateWindow(targetWindowIndex) {
+                    it.copy(cartItems = emptyList(), selectedCustomerId = null)
+                }
                 onDone()
                 val label = if (invoiceKind == InvoiceKind.PURCHASE) "فاتورة شراء" else "فاتورة بيع"
                 val offlineSuffix = if (!isLocalMode && !networkSyncMonitor.isOnline.value) " (ستُزامن تلقائياً عند الاتصال)" else ""
@@ -2378,8 +2445,9 @@ class CashierViewModel(
         networkSyncMonitor.unregister()
     }
 
-    private companion object {
-        const val TAG = "CashierVM"
-        const val STOP_TIMEOUT_MILLIS = 5000L
+    companion object {
+        const val MAX_CASHIER_WINDOWS = 4
+        private const val TAG = "CashierVM"
+        private const val STOP_TIMEOUT_MILLIS = 5000L
     }
 }

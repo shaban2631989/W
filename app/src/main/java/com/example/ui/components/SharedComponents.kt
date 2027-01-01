@@ -71,6 +71,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.Customer
 import com.example.data.CustomerType
 import com.example.data.Invoice
@@ -1133,11 +1135,12 @@ fun CustomerEditorSheet(
     existing: Customer?,
     currency: String,
     initialType: CustomerType = CustomerType.WHOLESALE,
+    useDialog: Boolean = false,
+    isSaving: Boolean = false,
     onSave: (Customer) -> Unit,
     onDelete: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
     var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
     var phone by remember(existing) { mutableStateOf(existing?.phone.orEmpty()) }
@@ -1188,13 +1191,13 @@ fun CustomerEditorSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    val bodyContent: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 26.dp),
+                .padding(horizontal = 16.dp, vertical = if (useDialog) 16.dp else 0.dp)
+                .padding(bottom = if (useDialog) 16.dp else 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1343,7 +1346,7 @@ fun CustomerEditorSheet(
                         )
                     )
                 },
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && !isSaving,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1352,8 +1355,32 @@ fun CustomerEditorSheet(
             ) {
                 Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("حفظ البيانات", style = MaterialTheme.typography.labelLarge)
+                Text(if (isSaving) "جاري الحفظ..." else "حفظ البيانات", style = MaterialTheme.typography.labelLarge)
             }
+        }
+    }
+
+    if (useDialog) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .heightIn(max = 680.dp)
+            ) {
+                bodyContent()
+            }
+        }
+    } else {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+            bodyContent()
         }
     }
 }

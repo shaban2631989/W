@@ -7,6 +7,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -57,6 +60,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,11 +68,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -92,14 +98,18 @@ import com.example.data.CustomerPayment
 import com.example.data.ExcelExportManager
 import com.example.data.Expense
 import com.example.data.Invoice
+import com.example.data.InvoiceKind
 import com.example.data.LocalCashierStore
 import com.example.data.NetworkSyncMonitor
 import com.example.data.PdfExportManager
 import com.example.data.StoreSettings
 import com.example.data.UiState
 import com.example.data.formatMoney
+import com.example.data.formatNumber
+import com.example.data.localizeNumber
 import com.example.ui.AppBannerEvent
 import com.example.ui.BackupFileFormat
+import com.example.ui.CashierWindowSession
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.example.data.AppThemeMode
 import com.example.ui.CashierViewModel
@@ -302,9 +312,12 @@ private fun AuthenticatedCashierApp(
     val expensesState by viewModel.expensesState.collectAsStateWithLifecycle()
     val paymentsState by viewModel.paymentsState.collectAsStateWithLifecycle()
     val backupPrefs by viewModel.backupPrefs.collectAsStateWithLifecycle()
+    val windows by viewModel.windows.collectAsStateWithLifecycle()
+    val activeWindowIndex by viewModel.activeWindowIndex.collectAsStateWithLifecycle()
     val saleType by viewModel.saleType.collectAsStateWithLifecycle()
     val invoiceKind by viewModel.invoiceKind.collectAsStateWithLifecycle()
     val cartItems by viewModel.cartItems.collectAsStateWithLifecycle()
+    val selectedCustomerId by viewModel.selectedCustomerId.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val localBackups by viewModel.localBackups.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
@@ -363,8 +376,25 @@ private fun AuthenticatedCashierApp(
     val expenses = (expensesState as? UiState.Success)?.data ?: emptyList()
     val payments = (paymentsState as? UiState.Success)?.data ?: emptyList()
 
-    var currentTab by remember { mutableStateOf(CashierTab.HOME) }
-    var secondaryScreen by remember { mutableStateOf(SecondaryScreen.NONE) }
+    val windowTabs = remember {
+        mutableStateListOf(CashierTab.HOME, CashierTab.POS, CashierTab.POS, CashierTab.POS)
+    }
+    val windowSecondaryScreens = remember {
+        mutableStateListOf(
+            SecondaryScreen.NONE,
+            SecondaryScreen.NONE,
+            SecondaryScreen.NONE,
+            SecondaryScreen.NONE
+        )
+    }
+    val currentTab = windowTabs.getOrElse(activeWindowIndex) { CashierTab.HOME }
+    val secondaryScreen = windowSecondaryScreens.getOrElse(activeWindowIndex) { SecondaryScreen.NONE }
+    val setCurrentTab: (CashierTab) -> Unit = { tab ->
+        windowTabs[activeWindowIndex.coerceIn(0, CashierViewModel.MAX_CASHIER_WINDOWS - 1)] = tab
+    }
+    val setSecondaryScreen: (SecondaryScreen) -> Unit = { scr ->
+        windowSecondaryScreens[activeWindowIndex.coerceIn(0, CashierViewModel.MAX_CASHIER_WINDOWS - 1)] = scr
+    }
     var activeReceiptInvoice by remember { mutableStateOf<Invoice?>(null) }
     var editingInvoice by remember { mutableStateOf<Invoice?>(null) }
     var activeReceiptPayment by remember { mutableStateOf<CustomerPayment?>(null) }
@@ -404,12 +434,14 @@ private fun AuthenticatedCashierApp(
         }
     }
 
-    // Back returns from secondary screen first, otherwise back to Home dashboard
-    BackHandler(enabled = secondaryScreen != SecondaryScreen.NONE || currentTab != CashierTab.HOME) {
+    // Back returns from secondary screen first, otherwise back to Home dashboard (or window 1)
+    BackHandler(enabled = secondaryScreen != SecondaryScreen.NONE || currentTab != CashierTab.HOME || activeWindowIndex != 0) {
         if (secondaryScreen != SecondaryScreen.NONE) {
-            secondaryScreen = SecondaryScreen.NONE
+            setSecondaryScreen(SecondaryScreen.NONE)
+        } else if (currentTab != CashierTab.HOME) {
+            setCurrentTab(CashierTab.HOME)
         } else {
-            currentTab = CashierTab.HOME
+            viewModel.selectWindow(0)
         }
     }
 
@@ -454,8 +486,8 @@ private fun AuthenticatedCashierApp(
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = {
-                                    secondaryScreen = SecondaryScreen.NONE
-                                    currentTab = tab
+                                    setSecondaryScreen(SecondaryScreen.NONE)
+                                    setCurrentTab(tab)
                                 },
                                 icon = {
                                     Icon(
@@ -524,8 +556,8 @@ private fun AuthenticatedCashierApp(
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = {
-                                    secondaryScreen = SecondaryScreen.NONE
-                                    currentTab = tab
+                                    setSecondaryScreen(SecondaryScreen.NONE)
+                                    setCurrentTab(tab)
                                 },
                                 icon = {
                                     Icon(
@@ -560,6 +592,11 @@ private fun AuthenticatedCashierApp(
                             .widthIn(max = contentMaxWidth)
                             .fillMaxWidth()
                     ) {
+                    CashierWindowsTopBar(
+                        windows = windows,
+                        activeWindowIndex = activeWindowIndex,
+                        onSelectWindow = viewModel::selectWindow
+                    )
                     if (managerUnlockUntilMillis > System.currentTimeMillis()) {
                         ManagerUnlockedBanner(
                             unlockUntilMillis = managerUnlockUntilMillis,
@@ -581,7 +618,7 @@ private fun AuthenticatedCashierApp(
                                         .padding(horizontal = 8.dp, vertical = 6.dp)
                                 ) {
                                     IconButton(
-                                        onClick = { secondaryScreen = SecondaryScreen.NONE },
+                                        onClick = { setSecondaryScreen(SecondaryScreen.NONE) },
                                         modifier = Modifier
                                             .tvFocusRing(RoundedCornerShape(12.dp))
                                             .testTag("secondary_back_button")
@@ -726,12 +763,12 @@ private fun AuthenticatedCashierApp(
                                     expenses = expenses,
                                     payments = payments,
                                     overdueReminders = overdueReminders,
-                                    onOpenPos = { currentTab = CashierTab.POS },
-                                    onOpenInventory = { secondaryScreen = SecondaryScreen.INVENTORY },
-                                    onOpenCustomers = { currentTab = CashierTab.CUSTOMERS },
-                                    onOpenReports = { currentTab = CashierTab.REPORTS },
-                                    onOpenBackup = { secondaryScreen = SecondaryScreen.BACKUP },
-                                    onOpenSettings = { currentTab = CashierTab.SETTINGS },
+                                    onOpenPos = { setCurrentTab(CashierTab.POS) },
+                                    onOpenInventory = { setSecondaryScreen(SecondaryScreen.INVENTORY) },
+                                    onOpenCustomers = { setCurrentTab(CashierTab.CUSTOMERS) },
+                                    onOpenReports = { setCurrentTab(CashierTab.REPORTS) },
+                                    onOpenBackup = { setSecondaryScreen(SecondaryScreen.BACKUP) },
+                                    onOpenSettings = { setCurrentTab(CashierTab.SETTINGS) },
                                     onOpenTeamSync = { showTeamSyncSheet = true },
                                     onOpenLocalBackups = { showLocalBackupsSheet = true },
                                     onOpenSmartAssistant = { showSmartAssistantSheet = true },
@@ -790,6 +827,9 @@ private fun AuthenticatedCashierApp(
                                     saleType = saleType,
                                     invoiceKind = invoiceKind,
                                     cartItems = cartItems,
+                                    activeWindowIndex = activeWindowIndex,
+                                    selectedCustomerId = selectedCustomerId,
+                                    onSelectedCustomerIdChange = viewModel::setSelectedCustomerId,
                                     backupPrefs = backupPrefs,
                                     syncStatus = syncStatus,
                                     isBackingUp = isBackingUp,
@@ -823,7 +863,7 @@ private fun AuthenticatedCashierApp(
                                         }
                                     },
                                     onSaveCustomerAndSelect = viewModel::saveCustomerAndSelect,
-                                    onOpenBackupSettings = { secondaryScreen = SecondaryScreen.BACKUP },
+                                    onOpenBackupSettings = { setSecondaryScreen(SecondaryScreen.BACKUP) },
                                     onOpenTeamSync = { showTeamSyncSheet = true },
                                     onPrintCustomerPdf = { cust -> viewModel.printCustomerStatementPdf(context, cust) },
                                     onShareCustomerWhatsapp = viewModel::shareCustomerStatementOnWhatsapp,
@@ -922,8 +962,8 @@ private fun AuthenticatedCashierApp(
                                             viewModel.addStarterProducts()
                                         }
                                     },
-                                    onOpenInventory = { secondaryScreen = SecondaryScreen.INVENTORY },
-                                    onOpenBackup = { secondaryScreen = SecondaryScreen.BACKUP },
+                                    onOpenInventory = { setSecondaryScreen(SecondaryScreen.INVENTORY) },
+                                    onOpenBackup = { setSecondaryScreen(SecondaryScreen.BACKUP) },
                                     onOpenTeamSync = { showTeamSyncSheet = true },
                                     onOpenLocalBackups = { showLocalBackupsSheet = true },
                                     onOpenDriveRestore = {
@@ -984,25 +1024,25 @@ private fun AuthenticatedCashierApp(
                 viewModel.updateBackupPreferences { it.copy(sideDockToolsJson = json) }
             },
             onOpenPos = {
-                secondaryScreen = SecondaryScreen.NONE
-                currentTab = CashierTab.POS
+                setSecondaryScreen(SecondaryScreen.NONE)
+                setCurrentTab(CashierTab.POS)
             },
             onOpenInventory = {
-                secondaryScreen = SecondaryScreen.INVENTORY
+                setSecondaryScreen(SecondaryScreen.INVENTORY)
             },
             onOpenCustomers = {
-                secondaryScreen = SecondaryScreen.NONE
-                currentTab = CashierTab.CUSTOMERS
+                setSecondaryScreen(SecondaryScreen.NONE)
+                setCurrentTab(CashierTab.CUSTOMERS)
             },
             onOpenReports = {
-                secondaryScreen = SecondaryScreen.NONE
-                currentTab = CashierTab.REPORTS
+                setSecondaryScreen(SecondaryScreen.NONE)
+                setCurrentTab(CashierTab.REPORTS)
             },
             onOpenBulkPrices = {
                 showQuickBulkPricesSheet = true
             },
             onOpenBackup = {
-                secondaryScreen = SecondaryScreen.BACKUP
+                setSecondaryScreen(SecondaryScreen.BACKUP)
             },
             onOpenLocalBackups = {
                 showLocalBackupsSheet = true
@@ -1015,8 +1055,8 @@ private fun AuthenticatedCashierApp(
             },
             onToggleTheme = viewModel::toggleThemeMode,
             onOpenSettings = {
-                secondaryScreen = SecondaryScreen.NONE
-                currentTab = CashierTab.SETTINGS
+                setSecondaryScreen(SecondaryScreen.NONE)
+                setCurrentTab(CashierTab.SETTINGS)
             },
             onCopyCalculatorResult = { copied ->
                 scope.launch {
@@ -1164,7 +1204,7 @@ private fun AuthenticatedCashierApp(
             hasCustomApiKey = backupPrefs.geminiUserApiKey.isNotBlank(),
             onOpenSettings = {
                 showSmartAssistantSheet = false
-                currentTab = CashierTab.SETTINGS
+                setCurrentTab(CashierTab.SETTINGS)
             },
             onSendQuestion = { q ->
                 smartAssistantViewModel.askQuestion(
@@ -1355,7 +1395,7 @@ private fun AuthenticatedCashierApp(
             },
             onOpenCustomers = {
                 editingExpenseVoucher = null
-                currentTab = CashierTab.CUSTOMERS
+                setCurrentTab(CashierTab.CUSTOMERS)
             },
             onDismiss = { editingExpenseVoucher = null }
         )
@@ -1468,5 +1508,89 @@ private fun AuthenticatedCashierApp(
             onContinueOnceForOwner = { pendingAction() },
             onDismiss = { enrollPromptState = null }
         )
+    }
+}
+
+@Composable
+private fun CashierWindowsTopBar(
+    windows: List<CashierWindowSession>,
+    activeWindowIndex: Int,
+    onSelectWindow: (Int) -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("cashier_windows_top_bar")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                windows.take(CashierViewModel.MAX_CASHIER_WINDOWS).forEach { win ->
+                    val selected = win.index == activeWindowIndex
+                    val hasItems = win.cartItems.isNotEmpty()
+                    val activeAccent = if (win.invoiceKind == InvoiceKind.PURCHASE) {
+                        Color(0xFF0D9488)
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                    val totalAmount = remember(win.cartItems) {
+                        win.cartItems.sumOf { it.lineTotal }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = when {
+                            selected -> MaterialTheme.colorScheme.surface
+                            hasItems -> MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
+                            else -> Color.Transparent
+                        },
+                        shadowElevation = if (selected) 2.dp else 0.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSelectWindow(win.index) }
+                            .testTag("cashier_window_tab_${win.index + 1}")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "نافذة ${localizeNumber(win.index + 1)}",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                                ),
+                                color = if (selected) activeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (hasItems) {
+                                Text(
+                                    text = "${localizeNumber(win.cartItems.size)} • ${formatNumber(totalAmount)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) MaterialTheme.colorScheme.onSurfaceVariant else activeAccent,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            )
+        }
     }
 }

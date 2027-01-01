@@ -66,6 +66,7 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -147,6 +148,9 @@ fun PosScreen(
     saleType: SaleType,
     invoiceKind: InvoiceKind = InvoiceKind.SALE,
     cartItems: List<CartItem>,
+    activeWindowIndex: Int = 0,
+    selectedCustomerId: String? = null,
+    onSelectedCustomerIdChange: (String?) -> Unit = {},
     backupPrefs: BackupPreferences,
     syncStatus: SyncStatusUi = SyncStatusUi(),
     isLocalMode: Boolean,
@@ -174,17 +178,16 @@ fun PosScreen(
     onOpenPayment: (CustomerPayment) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var selectedProductForScale by remember { mutableStateOf<PoultryProduct?>(null) }
-    var editingCartItem by remember { mutableStateOf<CartItem?>(null) }
+    var selectedProductForScale by remember(activeWindowIndex) { mutableStateOf<PoultryProduct?>(null) }
+    var editingCartItem by remember(activeWindowIndex) { mutableStateOf<CartItem?>(null) }
     var editingProduct by remember { mutableStateOf<PoultryProduct?>(null) }
     var showAddProductSheet by remember { mutableStateOf(false) }
     var showBulkPriceSheet by remember { mutableStateOf(false) }
-    var showCheckoutSheet by remember { mutableStateOf(false) }
+    var showCheckoutSheet by remember(activeWindowIndex) { mutableStateOf(false) }
     var showAddCustomerSheet by remember { mutableStateOf(false) }
-    var selectedCustomerId by remember { mutableStateOf<String?>(null) }
-    var posCustomerExpanded by remember { mutableStateOf(false) }
+    var posCustomerExpanded by remember(activeWindowIndex) { mutableStateOf(false) }
     var posInspectingCustomer by remember { mutableStateOf<Customer?>(null) }
-    var productSearchQuery by remember { mutableStateOf("") }
+    var productSearchQuery by remember(activeWindowIndex) { mutableStateOf("") }
 
     val activeCustomer = remember(selectedCustomerId, customers) {
         customers.firstOrNull { it.id == selectedCustomerId }
@@ -564,7 +567,7 @@ fun PosScreen(
                         addNewOptionLabel = if (isPurchaseMode) "إضافة مورد / عميل جديد (أو من جهات الاتصال)" else "إضافة عميل / مورد جديد (أو من جهات الاتصال)",
                         accentColor = if (isPurchaseMode) SupplierTeal else MaterialTheme.colorScheme.primary,
                         onSelect = { cust ->
-                            selectedCustomerId = cust?.id
+                            onSelectedCustomerIdChange(cust?.id)
                             posCustomerExpanded = false
                         },
                         onAddNew = {
@@ -780,6 +783,7 @@ fun PosScreen(
             onConfirm = { birds, crates, tarePerCrate, grossKg, tareKg, netKg, price ->
                 onAddCartItem(prod, birds, crates, tarePerCrate, grossKg, tareKg, netKg, price)
                 selectedProductForScale = null
+                showCheckoutSheet = true
             },
             onDismiss = { selectedProductForScale = null }
         )
@@ -814,14 +818,16 @@ fun PosScreen(
 
     if (showCheckoutSheet) {
         CheckoutSheet(
+            windowLabel = "نافذة ${activeWindowIndex + 1}",
             store = store,
             cartItems = cartItems,
             customers = orderedCustomers,
             invoices = invoices,
             payments = payments,
             selectedCustomer = activeCustomer,
-            onCustomerChange = { selectedCustomerId = it?.id },
+            onCustomerChange = { onSelectedCustomerIdChange(it?.id) },
             onOpenAddCustomer = { showAddCustomerSheet = true },
+            onAddMoreProduct = { showCheckoutSheet = false },
             saleType = saleType,
             invoiceKind = invoiceKind,
             onInvoiceKindChange = onInvoiceKindChange,
@@ -833,7 +839,7 @@ fun PosScreen(
             onRemoveItem = onRemoveCartItem,
             onClearCart = {
                 onClearCart()
-                selectedCustomerId = null
+                onSelectedCustomerIdChange(null)
                 showCheckoutSheet = false
             },
             onPrintCustomerPdf = onPrintCustomerPdf,
@@ -844,7 +850,7 @@ fun PosScreen(
             onOpenPayment = onOpenPayment,
             onComplete = { cust, method, discount, paid, notes ->
                 onCompleteSale(cust, method, discount, paid, notes, invoiceKind) {
-                    selectedCustomerId = null
+                    onSelectedCustomerIdChange(null)
                     showCheckoutSheet = false
                 }
             },
@@ -861,9 +867,11 @@ fun PosScreen(
                 saleType == SaleType.WHOLESALE -> CustomerType.WHOLESALE
                 else -> CustomerType.RETAIL
             },
+            useDialog = true,
+            isSaving = isBusy,
             onSave = { newCust ->
                 onSaveCustomerAndSelect(newCust) { newId ->
-                    if (newId.isNotBlank()) selectedCustomerId = newId
+                    if (newId.isNotBlank()) onSelectedCustomerIdChange(newId)
                     showAddCustomerSheet = false
                 }
             },
@@ -1340,6 +1348,7 @@ private fun WeighingCalculatorSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CheckoutSheet(
+    windowLabel: String,
     store: StoreSettings,
     cartItems: List<CartItem>,
     customers: List<Customer>,
@@ -1348,6 +1357,7 @@ private fun CheckoutSheet(
     selectedCustomer: Customer?,
     onCustomerChange: (Customer?) -> Unit,
     onOpenAddCustomer: () -> Unit,
+    onAddMoreProduct: () -> Unit,
     saleType: SaleType,
     invoiceKind: InvoiceKind,
     onInvoiceKindChange: (InvoiceKind) -> Unit,
@@ -1420,11 +1430,19 @@ private fun CheckoutSheet(
             ) {
                 Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = accentColor)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (isPurchase) "مراجعة فاتورة الشراء" else "مراجعة الفاتورة (${saleType.labelAr})",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isPurchase) "مراجعة فاتورة الشراء" else "مراجعة الفاتورة (${saleType.labelAr})",
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$windowLabel • إتمام الفاتورة",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accentColor
+                    )
+                }
                 TextButton(onClick = onClearCart) {
                     Text("إفراغ", color = MaterialTheme.colorScheme.error)
                 }
@@ -1502,29 +1520,67 @@ private fun CheckoutSheet(
                 }
             }
 
+            OutlinedButton(
+                onClick = onAddMoreProduct,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.55f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = accentColor.copy(alpha = 0.08f),
+                    contentColor = accentColor
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("checkout_add_product_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AddShoppingCart,
+                    contentDescription = "أضف منتج",
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "أضف منتج",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+
             // Customer / Supplier Picker + Direct Add Button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
-                    value = selectedCustomer?.let { "${it.name} (${it.typeEnum().badgeAr})" }
-                        ?: when {
-                            isPurchase -> "مورد نقدي (اضغط للاختيار)"
-                            saleType == SaleType.WHOLESALE -> "تاجر نقدي (اضغط للاختيار)"
-                            else -> "عميل نقدي (اختياري)"
-                        },
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text(if (isPurchase) "المورد / المزرعة" else "العميل / التاجر") },
-                    leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                    trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, contentDescription = null) },
+                Box(
                     modifier = Modifier
                         .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable { customerExpanded = true }
                         .testTag("checkout_customer_picker_field")
-                )
+                ) {
+                    OutlinedTextField(
+                        value = selectedCustomer?.let { "${it.name} (${it.typeEnum().badgeAr})" }
+                            ?: when {
+                                isPurchase -> "مورد نقدي (اضغط للاختيار)"
+                                saleType == SaleType.WHOLESALE -> "تاجر نقدي (اضغط للاختيار)"
+                                else -> "عميل نقدي (اختياري)"
+                            },
+                        onValueChange = {},
+                        readOnly = true,
+                        enabled = false,
+                        label = { Text(if (isPurchase) "المورد / المزرعة" else "العميل / التاجر") },
+                        leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                        trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, contentDescription = null) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                            disabledBorderColor = MaterialTheme.colorScheme.outline,
+                            disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            disabledLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
                 if (customerExpanded) {
                     SearchableCustomerPickerSheet(

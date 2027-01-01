@@ -2,6 +2,15 @@ package com.example.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,6 +47,7 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Groups
@@ -63,6 +73,8 @@ import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.UnfoldLess
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -90,6 +102,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -125,6 +138,17 @@ import com.example.ui.theme.DriveAmber
 import com.example.ui.theme.TelegramBlue
 import com.example.ui.theme.WarmCanvas
 import com.example.ui.theme.WhatsAppGreen
+
+private enum class SettingsSection {
+    IDENTITY,
+    SECURITY,
+    APPEARANCE,
+    POS_INVENTORY,
+    PDF_PRINT,
+    SMART_AI,
+    BACKUP_ACCOUNT,
+    DATA_TOOLS
+}
 
 @Composable
 fun SettingsScreen(
@@ -197,6 +221,14 @@ fun SettingsScreen(
     var showResetPeriodDialog by remember { mutableStateOf(false) }
     var showClearInvoicesDialog by remember { mutableStateOf(false) }
     var showStarterProductsDialog by remember { mutableStateOf(false) }
+    var expandedSections by remember { mutableStateOf(emptySet<SettingsSection>()) }
+    val toggleSection: (SettingsSection) -> Unit = { section ->
+        expandedSections = if (section in expandedSections) {
+            expandedSections - section
+        } else {
+            expandedSections + section
+        }
+    }
 
     val systemDark = isSystemInDarkTheme()
     val isDarkPreview = when (prefs.themeModeEnum()) {
@@ -297,13 +329,30 @@ fun SettingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "تحكم كامل في الهوية والمظهر والبيع والـ PDF والبيانات",
+                            text = "اضغط على أي قائمة لفتح خياراتها وتعديلها",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+                val allExpanded = expandedSections.size == SettingsSection.entries.size
+                TextButton(
+                    onClick = {
+                        expandedSections = if (allExpanded) emptySet() else SettingsSection.entries.toSet()
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_toggle_all_sections_button")
+                ) {
+                    Icon(
+                        imageVector = if (allExpanded) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (allExpanded) "طي الكل" else "فتح الكل")
                 }
                 IconButton(
                     onClick = onOpenBackup,
@@ -320,10 +369,14 @@ fun SettingsScreen(
 
         // Section 1: Store identity & invoice
         item {
-            SettingsGroupCard(
+            CollapsibleSettingsSection(
                 title = "هوية المحل والفاتورة",
+                subtitle = "${store.storeName} • العملة: ${store.currency}",
                 icon = Icons.Rounded.Storefront,
-                iconTint = MaterialTheme.colorScheme.primary
+                iconTint = MaterialTheme.colorScheme.primary,
+                expanded = SettingsSection.IDENTITY in expandedSections,
+                onToggle = { toggleSection(SettingsSection.IDENTITY) },
+                testTag = "settings_section_identity"
             ) {
                 OutlinedTextField(
                     value = storeName,
@@ -476,10 +529,18 @@ fun SettingsScreen(
                 availability == BiometricAvailability.AVAILABLE_DEVICE_CREDENTIAL
             val isUnlockedNow = System.currentTimeMillis() < managerUnlockUntilMillis
 
-            SettingsGroupCard(
+            CollapsibleSettingsSection(
                 title = "الأمان وبصمة وجه المدير",
+                subtitle = if (prefs.managerBiometricEnabled) {
+                    "مفعّلة • حماية التعديل والبرنامج والمحل"
+                } else {
+                    "غير مفعّلة • اضغط للتفعيل"
+                },
                 icon = Icons.Rounded.Face,
-                iconTint = if (prefs.managerBiometricEnabled) WhatsAppGreen else AmberWholesale
+                iconTint = if (prefs.managerBiometricEnabled) WhatsAppGreen else AmberWholesale,
+                expanded = SettingsSection.SECURITY in expandedSections,
+                onToggle = { toggleSection(SettingsSection.SECURITY) },
+                testTag = "settings_section_security"
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -628,10 +689,14 @@ fun SettingsScreen(
 
         // Section 2: Appearance & live theme
         item {
-            SettingsGroupCard(
+            CollapsibleSettingsSection(
                 title = "المظهر والألوان",
+                subtitle = "${prefs.themeModeEnum().labelAr} • ${prefs.accentPresetEnum().labelAr}",
                 icon = Icons.Rounded.Palette,
-                iconTint = Color(0xFF6D28D9)
+                iconTint = Color(0xFF6D28D9),
+                expanded = SettingsSection.APPEARANCE in expandedSections,
+                onToggle = { toggleSection(SettingsSection.APPEARANCE) },
+                testTag = "settings_section_appearance"
             ) {
                 Text(
                     text = "وضع العرض",
@@ -836,10 +901,14 @@ fun SettingsScreen(
 
         // Section 3: POS & Inventory defaults
         item {
-            SettingsGroupCard(
+            CollapsibleSettingsSection(
                 title = "البيع والميزان والمخزون",
+                subtitle = "${prefs.defaultSaleTypeEnum().labelAr} • ${localizeNumber(products.size)} صنف • القفص ${store.defaultCrateWeightKg} كجم",
                 icon = Icons.Rounded.PointOfSale,
-                iconTint = AmberWholesale
+                iconTint = AmberWholesale,
+                expanded = SettingsSection.POS_INVENTORY in expandedSections,
+                onToggle = { toggleSection(SettingsSection.POS_INVENTORY) },
+                testTag = "settings_section_pos_inventory"
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1000,10 +1069,14 @@ fun SettingsScreen(
 
         // Section 4: PDF & Printing preferences
         item {
-            SettingsGroupCard(
+            CollapsibleSettingsSection(
                 title = "إعدادات PDF والطباعة",
+                subtitle = "بيانات التواصل، الأقفاص، التوقيع، والطباعة",
                 icon = Icons.Rounded.PictureAsPdf,
-                iconTint = Color(0xFFB91C1C)
+                iconTint = Color(0xFFB91C1C),
+                expanded = SettingsSection.PDF_PRINT in expandedSections,
+                onToggle = { toggleSection(SettingsSection.PDF_PRINT) },
+                testTag = "settings_section_pdf_print"
             ) {
                 SettingsSwitchRow(
                     title = "إظهار الهاتف والعنوان في PDF",
@@ -1042,10 +1115,14 @@ fun SettingsScreen(
 
         // Section 4.5: Smart Assistant Gemini API Key
         item {
-            SettingsGroupCard(
+            CollapsibleSettingsSection(
                 title = "المساعد الذكي (مفتاح Gemini الخاص)",
+                subtitle = if (prefs.geminiUserApiKey.isNotBlank()) "مفتاح خاص مفعّل" else "الوضع التلقائي الافتراضي",
                 icon = Icons.Rounded.AutoAwesome,
-                iconTint = MaterialTheme.colorScheme.primary
+                iconTint = MaterialTheme.colorScheme.primary,
+                expanded = SettingsSection.SMART_AI in expandedSections,
+                onToggle = { toggleSection(SettingsSection.SMART_AI) },
+                testTag = "settings_section_smart_ai"
             ) {
                 Text(
                     text = "إذا كان حقل المفتاح فارغاً، يستخدم التطبيق التحقق التلقائي (يعمل داخل AI Studio أو عند النشر على متجر Play). لتشغيل المساعد الذكي مباشرة على أي نسخة APK مثبتة على الهاتف، أضف مفتاح Gemini المجاني الخاص بك هنا.",
@@ -1154,10 +1231,18 @@ fun SettingsScreen(
 
         // Section 5: Backup & Account
         item {
-            SettingsGroupCard(
-                title = "النسخ الاحتياطي والحساب",
+            CollapsibleSettingsSection(
+                title = "النسخ الاحتياطي والفريق والحساب",
+                subtitle = if (isLocalMode) {
+                    "وضع محلي • ${localizeNumber(localBackupsCount)} نسخة"
+                } else {
+                    "متصل بحساب قوقل • ${localizeNumber(localBackupsCount)} نسخة محلية"
+                },
                 icon = Icons.Rounded.Backup,
-                iconTint = TelegramBlue
+                iconTint = TelegramBlue,
+                expanded = SettingsSection.BACKUP_ACCOUNT in expandedSections,
+                onToggle = { toggleSection(SettingsSection.BACKUP_ACCOUNT) },
+                testTag = "settings_section_backup_account"
             ) {
                 SettingsActionRow(
                     title = "المزامنة بين أكثر من هاتف وفريق العمل",
@@ -1297,10 +1382,14 @@ fun SettingsScreen(
 
         // Section 6: Data tools
         item {
-            SettingsGroupCard(
+            CollapsibleSettingsSection(
                 title = "أدوات البيانات والتصدير",
+                subtitle = "تصدير Excel و PDF والاستعادة وتصفير الفترات",
                 icon = Icons.Rounded.TableChart,
-                iconTint = WhatsAppGreen
+                iconTint = WhatsAppGreen,
+                expanded = SettingsSection.DATA_TOOLS in expandedSections,
+                onToggle = { toggleSection(SettingsSection.DATA_TOOLS) },
+                testTag = "settings_section_data_tools"
             ) {
                 SettingsActionRow(
                     title = "تصدير ملف Excel (.xlsx) شامل",
@@ -1465,39 +1554,100 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsGroupCard(
+private fun CollapsibleSettingsSection(
     title: String,
+    subtitle: String,
     icon: ImageVector,
     iconTint: Color,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    testTag: String,
     content: @Composable () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                content()
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "settings_section_chevron"
+    )
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = if (expanded) 2.dp else 0.dp,
+        border = BorderStroke(
+            width = if (expanded) 1.5.dp else 1.dp,
+            color = if (expanded) iconTint.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 66.dp)
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .testTag(testTag)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = iconTint.copy(alpha = 0.14f),
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "طي القائمة" else "فتح القائمة",
+                    tint = if (expanded) iconTint else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .rotate(chevronRotation)
+                )
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(12.dp))
+                    content()
+                }
             }
         }
     }
