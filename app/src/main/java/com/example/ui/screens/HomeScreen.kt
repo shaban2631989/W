@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoneyOff
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PointOfSale
@@ -178,6 +179,7 @@ fun HomeScreen(
     onOpenTeamSync: () -> Unit = {},
     onOpenLocalBackups: () -> Unit = {},
     onOpenSmartAssistant: () -> Unit = {},
+    onOpenSmartAssistantVoice: () -> Unit = onOpenSmartAssistant,
     onToggleTheme: () -> Unit,
     onUpdatePrefs: ((BackupPreferences) -> BackupPreferences) -> Unit,
     onBulkUpdatePrices: (List<PoultryProduct>, () -> Unit) -> Unit,
@@ -196,6 +198,7 @@ fun HomeScreen(
     onOpenInvoice: (Invoice) -> Unit = {},
     onEditInvoice: (Invoice) -> Unit = {},
     onOpenPayment: (CustomerPayment) -> Unit = {},
+    onEditPayment: (CustomerPayment) -> Unit = {},
     onOpenExpense: (Expense) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -207,6 +210,7 @@ fun HomeScreen(
     var showCustomerPdfPicker by remember { mutableStateOf(false) }
     var showInvoicesSheet by remember { mutableStateOf(false) }
     var showGlobalSearch by remember { mutableStateOf(false) }
+    var activeSummaryCategory by remember { mutableStateOf<HomeSummaryCategory?>(null) }
 
     // Voucher sheets & confirmation dialogs
     var showVoucherSheet by remember { mutableStateOf(false) }
@@ -496,6 +500,7 @@ fun HomeScreen(
             onOpenInvoice = onOpenInvoice,
             onOpenPayment = onOpenPayment,
             onOpenExpense = onOpenExpense,
+            onOpenSummaryCategory = { activeSummaryCategory = it },
             modifier = modifier
         )
     } else {
@@ -726,10 +731,38 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        HeroMiniStat("المبيعات", formatNumber(totalSales), Modifier.weight(1f))
-                        HeroMiniStat("التحصيل", formatNumber(totalReceipts), Modifier.weight(1f))
-                        HeroMiniStat("الفواتير", localizeNumber(completedSales.size), Modifier.weight(1f))
-                        HeroMiniStat("المصروفات", formatNumber(totalExpenses), Modifier.weight(1f))
+                        HeroMiniStat(
+                            label = "المبيعات",
+                            value = formatNumber(totalSales),
+                            onClick = { activeSummaryCategory = HomeSummaryCategory.SALES },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_summary_btn_sales")
+                        )
+                        HeroMiniStat(
+                            label = "التحصيل",
+                            value = formatNumber(totalReceipts),
+                            onClick = { activeSummaryCategory = HomeSummaryCategory.COLLECTIONS },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_summary_btn_collections")
+                        )
+                        HeroMiniStat(
+                            label = "الفواتير",
+                            value = localizeNumber(completedSales.size),
+                            onClick = { activeSummaryCategory = HomeSummaryCategory.INVOICES },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_summary_btn_invoices")
+                        )
+                        HeroMiniStat(
+                            label = "المصروفات",
+                            value = formatNumber(totalExpenses),
+                            onClick = { activeSummaryCategory = HomeSummaryCategory.EXPENSES },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_summary_btn_expenses")
+                        )
                     }
                 }
             }
@@ -754,19 +787,22 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
+                    Surface(
+                        onClick = onOpenSmartAssistantVoice,
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
+                            .size(48.dp)
+                            .testTag("home_smart_assistant_mic_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = "المساعد الذكي",
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = "أمر صوتي للمساعد الذكي",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -783,19 +819,23 @@ fun HomeScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Button(
+                    Surface(
                         onClick = onOpenSmartAssistant,
-                        shape = RoundedCornerShape(50.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .size(48.dp)
                             .testTag("home_smart_assistant_button")
                     ) {
-                        Text(
-                            text = "اسأل الآن",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "فتح المساعد الذكي",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1488,7 +1528,7 @@ fun HomeScreen(
                         valueColor = MaterialTheme.colorScheme.primary,
                         icon = Icons.Rounded.ReceiptLong,
                         tint = WhatsAppGreen,
-                        onClick = onOpenReports,
+                        onClick = { activeSummaryCategory = HomeSummaryCategory.SALES },
                         modifier = Modifier.weight(1f)
                     )
                     LiveCounterCard(
@@ -1498,7 +1538,7 @@ fun HomeScreen(
                         valueColor = MaterialTheme.colorScheme.error,
                         icon = Icons.Rounded.AccountBalanceWallet,
                         tint = Color(0xFFDC2626),
-                        onClick = onOpenReports,
+                        onClick = { activeSummaryCategory = HomeSummaryCategory.EXPENSES },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1516,12 +1556,27 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 10.dp, horizontal = 12.dp),
+                        .padding(vertical = 8.dp, horizontal = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    BottomSummaryItem("الإيرادات", formatMoney(totalSales, store.currency), MaterialTheme.colorScheme.primary)
-                    BottomSummaryItem("المصروفات", formatMoney(totalExpenses, store.currency), MaterialTheme.colorScheme.error)
-                    BottomSummaryItem("صافي الأرباح", formatMoney(netProfit, store.currency), if (netProfit >= 0) primaryColor else MaterialTheme.colorScheme.error)
+                    BottomSummaryItem(
+                        label = "الإيرادات",
+                        value = formatMoney(totalSales, store.currency),
+                        color = MaterialTheme.colorScheme.primary,
+                        onClick = { activeSummaryCategory = HomeSummaryCategory.SALES }
+                    )
+                    BottomSummaryItem(
+                        label = "المصروفات",
+                        value = formatMoney(totalExpenses, store.currency),
+                        color = MaterialTheme.colorScheme.error,
+                        onClick = { activeSummaryCategory = HomeSummaryCategory.EXPENSES }
+                    )
+                    BottomSummaryItem(
+                        label = "صافي الأرباح",
+                        value = formatMoney(netProfit, store.currency),
+                        color = if (netProfit >= 0) primaryColor else MaterialTheme.colorScheme.error,
+                        onClick = { activeSummaryCategory = HomeSummaryCategory.SALES }
+                    )
                 }
             }
         }
@@ -1838,31 +1893,85 @@ fun HomeScreen(
             onDismiss = { showGlobalSearch = false }
         )
     }
+
+    activeSummaryCategory?.let { summaryCat ->
+        HomeSummaryReportSheet(
+            initialCategory = summaryCat,
+            periodLabel = period.label,
+            store = store,
+            isLocalMode = isLocalMode,
+            filteredInvoices = filteredInvoices,
+            completedSales = completedSales,
+            filteredExpenses = filteredExpenses,
+            filteredPayments = filteredPayments,
+            onPrintPdf = onPrintPeriodPdf,
+            onAddSale = {
+                activeSummaryCategory = null
+                onOpenPos()
+            },
+            onAddExpense = {
+                activeSummaryCategory = null
+                editingExpense = null
+                voucherInitialKind = VoucherKind.PAYMENT
+                showVoucherSheet = true
+            },
+            onAddCollection = {
+                activeSummaryCategory = null
+                editingExpense = null
+                voucherInitialKind = VoucherKind.RECEIPT
+                voucherInitialCustomerId = null
+                showVoucherSheet = true
+            },
+            onOpenInvoice = onOpenInvoice,
+            onEditInvoice = onEditInvoice,
+            onOpenExpense = onOpenExpense,
+            onEditExpense = { exp ->
+                editingExpense = exp
+                voucherInitialKind = VoucherKind.PAYMENT
+                showVoucherSheet = true
+            },
+            onDeleteExpense = { exp -> deletingExpense = exp },
+            onOpenPayment = onOpenPayment,
+            onEditPayment = onEditPayment,
+            onDeleteLocalPayment = { pay -> deletingPayment = pay },
+            onDismiss = { activeSummaryCategory = null }
+        )
+    }
 }
 
 @Composable
-private fun HeroMiniStat(label: String, value: String, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.14f))
-            .padding(vertical = 8.dp, horizontal = 4.dp),
-        contentAlignment = Alignment.Center
+private fun HeroMiniStat(
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = Color.White.copy(alpha = 0.16f),
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.25f)),
+        modifier = modifier.heightIn(min = 48.dp)
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                color = Color.White.copy(alpha = 0.85f),
-                maxLines = 1
-            )
+        Box(
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = Color.White.copy(alpha = 0.9f),
+                    maxLines = 1
+                )
+            }
         }
     }
 }
@@ -1932,8 +2041,19 @@ private fun LiveCounterCard(
 }
 
 @Composable
-private fun BottomSummaryItem(label: String, value: String, color: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun BottomSummaryItem(
+    label: String,
+    value: String,
+    color: Color,
+    onClick: () -> Unit = {}
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    ) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = color)
     }

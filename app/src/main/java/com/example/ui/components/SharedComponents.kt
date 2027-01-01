@@ -105,13 +105,19 @@ fun MetricPillCard(
     tint: Color,
     containerColor: Color,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    onClick: (() -> Unit)? = null
 ) {
+    val cardModifier = if (onClick != null) {
+        modifier
+            .clip(RoundedCornerShape(if (compact) 12.dp else 16.dp))
+            .clickable(onClick = onClick)
+    } else modifier
     Surface(
         shape = RoundedCornerShape(if (compact) 12.dp else 16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
+        modifier = cardModifier
     ) {
         Row(
             modifier = Modifier.padding(

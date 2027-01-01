@@ -173,6 +173,7 @@ fun WideHomeCashierDashboard(
     onOpenInvoice: (Invoice) -> Unit,
     onOpenPayment: (CustomerPayment) -> Unit,
     onOpenExpense: (Expense) -> Unit,
+    onOpenSummaryCategory: (HomeSummaryCategory) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isTv = LocalIsTvDevice.current
@@ -435,7 +436,7 @@ fun WideHomeCashierDashboard(
                     .clip(RoundedCornerShape(20.dp))
                     .background(Brush.linearGradient(listOf(primaryColor, primaryDark)))
                     .tvFocusRing(RoundedCornerShape(20.dp), Color.White)
-                    .clickable { onOpenInvoicesList() }
+                    .clickable { onOpenSummaryCategory(HomeSummaryCategory.SALES) }
                     .padding(16.dp)
                     .testTag("wide_kpi_sales")
             ) {
@@ -482,7 +483,7 @@ fun WideHomeCashierDashboard(
                 subtitle = "المصروفات: ${formatMoney(totalExpenses, store.currency)}",
                 icon = Icons.Rounded.CallReceived,
                 accent = WhatsAppGreen,
-                onClick = onOpenReceiptVoucher,
+                onClick = { onOpenSummaryCategory(HomeSummaryCategory.COLLECTIONS) },
                 isTv = isTv,
                 modifier = Modifier.weight(1f)
             )
@@ -504,7 +505,7 @@ fun WideHomeCashierDashboard(
                 subtitle = "هامش الربح: ${localizeNumber(marginPct)}%",
                 icon = Icons.Rounded.TrendingUp,
                 accent = if (netProfit >= 0.0) primaryColor else MaterialTheme.colorScheme.error,
-                onClick = onOpenReports,
+                onClick = { onOpenSummaryCategory(HomeSummaryCategory.SALES) },
                 isTv = isTv,
                 modifier = Modifier.weight(1f)
             )

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.CallReceived
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.MoneyOff
 import androidx.compose.material.icons.rounded.Paid
@@ -158,7 +159,9 @@ fun ReportsScreen(
     onOpenInvoice: (Invoice) -> Unit,
     onEditInvoice: (Invoice) -> Unit = {},
     onOpenPayment: (CustomerPayment) -> Unit = {},
+    onEditPayment: (CustomerPayment) -> Unit = {},
     onOpenExpense: (Expense) -> Unit = {},
+    onEditExpense: (Expense) -> Unit = {},
     onAddExpense: (String, ExpenseCategory, Double, String, () -> Unit) -> Unit,
     onDeleteExpense: (String) -> Unit,
     onPrintReportPdf: (String, List<Invoice>, List<Expense>) -> Unit,
@@ -376,7 +379,10 @@ fun ReportsScreen(
                         icon = Icons.Rounded.Payments,
                         tint = primaryColor,
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.weight(1f)
+                        onClick = { activeReport = ActiveReportType.ALL_INVOICES },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("reports_kpi_sales")
                     )
                     MetricPillCard(
                         label = "صافي الربح التقديري",
@@ -384,7 +390,10 @@ fun ReportsScreen(
                         icon = Icons.Rounded.TrendingUp,
                         tint = if (netProfit >= 0) EmeraldDeep else MaterialTheme.colorScheme.error,
                         containerColor = if (netProfit >= 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.weight(1f)
+                        onClick = { activeReport = ActiveReportType.ALL_INVOICES },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("reports_kpi_profit")
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -394,7 +403,10 @@ fun ReportsScreen(
                         icon = Icons.Rounded.Scale,
                         tint = AmberWholesale,
                         containerColor = AmberContainer,
-                        modifier = Modifier.weight(1f)
+                        onClick = { activeReport = ActiveReportType.TOP_PRODUCTS },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("reports_kpi_weight")
                     )
                     MetricPillCard(
                         label = "المصروفات والنافق",
@@ -402,7 +414,10 @@ fun ReportsScreen(
                         icon = Icons.Rounded.MoneyOff,
                         tint = MaterialTheme.colorScheme.error,
                         containerColor = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.weight(1f)
+                        onClick = { activeReport = ActiveReportType.PAYMENT_VOUCHERS },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("reports_kpi_expenses")
                     )
                 }
             }
@@ -661,9 +676,17 @@ fun ReportsScreen(
                 activeReport = null
                 onOpenPayment(it)
             },
+            onEditPayment = {
+                activeReport = null
+                onEditPayment(it)
+            },
             onOpenExpense = {
                 activeReport = null
                 onOpenExpense(it)
+            },
+            onEditExpense = {
+                activeReport = null
+                onEditExpense(it)
             },
             onShareCustomerPdf = onShareCustomerPdf,
             onPrintCustomerPdf = onPrintCustomerPdf,
@@ -818,7 +841,9 @@ private fun ReportDetailSheet(
     onOpenInvoice: (Invoice) -> Unit,
     onEditInvoice: (Invoice) -> Unit,
     onOpenPayment: (CustomerPayment) -> Unit,
+    onEditPayment: (CustomerPayment) -> Unit,
     onOpenExpense: (Expense) -> Unit,
+    onEditExpense: (Expense) -> Unit,
     onShareCustomerPdf: (Customer) -> Unit,
     onPrintCustomerPdf: (Customer) -> Unit,
     onSendCustomerTelegram: (Customer) -> Unit,
@@ -1017,6 +1042,14 @@ private fun ReportDetailSheet(
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = if (p.paymentKindEnum() == PaymentKind.SUPPLIER_PAYOUT) Color(0xFF0D9488) else WhatsAppGreen
                                     )
+                                    IconButton(onClick = { onEditPayment(p) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = "تعديل السند",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1036,7 +1069,7 @@ private fun ReportDetailSheet(
                                     .clickable { onOpenExpense(exp) }
                                     .testTag("report_payment_voucher_${exp.id}")
                             ) {
-                                Row(Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 2.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text("${exp.title} (${exp.categoryEnum().labelAr})", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                                         Text(formatDateTime(exp.createdAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1047,6 +1080,14 @@ private fun ReportDetailSheet(
                                         )
                                     }
                                     Text(formatMoney(exp.amount, store.currency), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.error)
+                                    IconButton(onClick = { onEditExpense(exp) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = "تعديل المصروف",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                     IconButton(onClick = { onDeleteExpense(exp.id) }) {
                                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف المصروف")
                                     }
@@ -1177,6 +1218,14 @@ private fun ReportDetailSheet(
                                             Text("آجل: ${formatNumber(inv.remainingAmount)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                                         }
                                     }
+                                    IconButton(onClick = { onEditInvoice(inv) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = "تعديل الفاتورة",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1236,7 +1285,10 @@ private fun ReportDetailSheet(
                 inspectingExpense = null
                 inspectingCustomer = cust
             },
-            onEdit = null,
+            onEdit = {
+                inspectingExpense = null
+                onEditExpense(exp)
+            },
             onDelete = {
                 inspectingExpense = null
                 onDeleteExpense(exp.id)

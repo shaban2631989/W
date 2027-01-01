@@ -472,6 +472,38 @@ class CashierViewModel(
         updateWindow(_activeWindowIndex.value, transform)
     }
 
+    fun openPreparedInvoiceInPos(
+        invoiceKind: InvoiceKind,
+        saleType: SaleType,
+        cartItems: List<CartItem>,
+        selectedCustomerId: String?,
+        paymentMethod: PaymentMethod,
+        paidStr: String,
+        notes: String
+    ): Int {
+        val currentIdx = _activeWindowIndex.value.coerceIn(0, MAX_CASHIER_WINDOWS - 1)
+        val currentWindows = _windows.value
+        val targetIdx = when {
+            !currentWindows[currentIdx].hasActiveCart -> currentIdx
+            else -> currentWindows.indexOfFirst { !it.hasActiveCart }.takeIf { it >= 0 } ?: currentIdx
+        }
+        customizedWindowSaleTypes.add(targetIdx)
+        updateWindow(targetIdx) { win ->
+            win.copy(
+                invoiceKind = invoiceKind,
+                saleType = saleType,
+                cartItems = cartItems,
+                selectedCustomerId = selectedCustomerId,
+                paymentMethod = paymentMethod,
+                paidStr = paidStr,
+                notes = notes,
+                checkoutOpen = true
+            )
+        }
+        _activeWindowIndex.value = targetIdx
+        return targetIdx
+    }
+
     fun setSelectedCustomerId(customerId: String?) {
         updateWindow(_activeWindowIndex.value) { it.copy(selectedCustomerId = customerId) }
     }
@@ -653,6 +685,22 @@ class CashierViewModel(
         }
     }
 
+    suspend fun saveProductImmediate(product: PoultryProduct): Result<PoultryProduct> {
+        if (!checkMemberPermission("إدارة الأصناف والأسعار") { it.effectiveCanManageProducts() }) {
+            return Result.failure(SecurityException("ليس لديك صلاحية إدارة الأصناف."))
+        }
+        _isBusy.value = true
+        val res = repository?.saveProduct(product, effectiveWorkspaceUid)
+            ?: checkNotNull(localStore).saveProduct(product)
+        _isBusy.value = false
+        return res.map { savedId ->
+            val saved = if (product.id.isBlank() && savedId.isNotBlank()) product.copy(id = savedId) else product
+            emitMsg("تم حفظ الصنف «${saved.name}» تلقائياً.")
+            triggerAutoBackup("مساعد ذكي — حفظ صنف: ${saved.name}")
+            saved
+        }.onFailure { emitMsg(friendlyError(it), true) }
+    }
+
     fun saveProduct(product: PoultryProduct, onDone: () -> Unit) {
         if (!checkMemberPermission("إدارة الأصناف والأسعار") { it.effectiveCanManageProducts() }) return
         viewModelScope.launch {
@@ -756,6 +804,22 @@ class CashierViewModel(
 
     fun saveCustomer(customer: Customer, onDone: () -> Unit) {
         saveCustomerAndSelect(customer) { _ -> onDone() }
+    }
+
+    suspend fun saveCustomerImmediate(customer: Customer): Result<Customer> {
+        if (!checkMemberPermission("إدارة العملاء والموردين") { it.effectiveCanManageCustomers() }) {
+            return Result.failure(SecurityException("ليس لديك صلاحية إدارة العملاء."))
+        }
+        _isBusy.value = true
+        val res = repository?.saveCustomer(customer, effectiveWorkspaceUid)
+            ?: checkNotNull(localStore).saveCustomer(customer)
+        _isBusy.value = false
+        return res.map { savedId ->
+            val saved = if (savedId.isNotBlank()) customer.copy(id = savedId) else customer
+            emitMsg("تم حفظ حساب «${saved.name}» تلقائياً.")
+            triggerAutoBackup("مساعد ذكي — حفظ حساب: ${saved.name}")
+            saved
+        }.onFailure { emitMsg(friendlyError(it), true) }
     }
 
     fun saveCustomerAndSelect(customer: Customer, onSavedId: (String) -> Unit) {

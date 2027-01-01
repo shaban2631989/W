@@ -386,6 +386,7 @@ private fun AuthenticatedCashierApp(
     var showTelegramRestoreSheet by remember { mutableStateOf(false) }
     var showWhatsappRestoreSheet by remember { mutableStateOf(false) }
     var showSmartAssistantSheet by remember { mutableStateOf(false) }
+    var autoStartSmartAssistantVoice by remember { mutableStateOf(false) }
     var showCustomerMaintenanceSheet by remember { mutableStateOf(false) }
     var showQuickBulkPricesSheet by remember { mutableStateOf(false) }
     val isDarkTheme = when (backupPrefs.themeModeEnum()) {
@@ -740,7 +741,14 @@ private fun AuthenticatedCashierApp(
                                     onOpenSettings = { setCurrentTab(CashierTab.SETTINGS) },
                                     onOpenTeamSync = { showTeamSyncSheet = true },
                                     onOpenLocalBackups = { showLocalBackupsSheet = true },
-                                    onOpenSmartAssistant = { showSmartAssistantSheet = true },
+                                    onOpenSmartAssistant = {
+                                        autoStartSmartAssistantVoice = false
+                                        showSmartAssistantSheet = true
+                                    },
+                                    onOpenSmartAssistantVoice = {
+                                        autoStartSmartAssistantVoice = true
+                                        showSmartAssistantSheet = true
+                                    },
                                     onToggleTheme = viewModel::toggleThemeMode,
                                     onUpdatePrefs = viewModel::updateBackupPreferences,
                                     onBulkUpdatePrices = { updates, done ->
@@ -781,6 +789,11 @@ private fun AuthenticatedCashierApp(
                                         requireManagerFace(ProtectedScope.EDITING) { editingInvoice = inv }
                                     },
                                     onOpenPayment = { activeReceiptPayment = it },
+                                    onEditPayment = { pay ->
+                                        requireManagerFace(ProtectedScope.EDITING) {
+                                            editingReceiptPayment = pay
+                                        }
+                                    },
                                     onOpenExpense = { activeExpenseVoucher = it }
                                 )
                             }
@@ -893,7 +906,17 @@ private fun AuthenticatedCashierApp(
                                     requireManagerFace(ProtectedScope.EDITING) { editingInvoice = inv }
                                 },
                                 onOpenPayment = { activeReceiptPayment = it },
+                                onEditPayment = { pay ->
+                                    requireManagerFace(ProtectedScope.EDITING) {
+                                        editingReceiptPayment = pay
+                                    }
+                                },
                                 onOpenExpense = { activeExpenseVoucher = it },
+                                onEditExpense = { exp ->
+                                    requireManagerFace(ProtectedScope.EDITING) {
+                                        editingExpenseVoucher = exp
+                                    }
+                                },
                                 onAddExpense = viewModel::addExpense,
                                 onDeleteExpense = { id ->
                                     requireManagerFace(ProtectedScope.EDITING) {
@@ -1174,8 +1197,12 @@ private fun AuthenticatedCashierApp(
         SmartAssistantSheet(
             messages = assistantMessages,
             uiState = assistantUiState,
+            currency = store.currency,
             hasCustomApiKey = backupPrefs.geminiUserApiKey.isNotBlank(),
+            autoStartVoice = autoStartSmartAssistantVoice,
+            onAutoStartVoiceConsumed = { autoStartSmartAssistantVoice = false },
             onOpenSettings = {
+                autoStartSmartAssistantVoice = false
                 showSmartAssistantSheet = false
                 setCurrentTab(CashierTab.SETTINGS)
             },
@@ -1189,11 +1216,280 @@ private fun AuthenticatedCashierApp(
                     expenses = expenses,
                     payments = payments,
                     context = context.applicationContext,
-                    customApiKey = backupPrefs.geminiUserApiKey
+                    customApiKey = backupPrefs.geminiUserApiKey,
+                    onAutoExecuteActions = { messageId, actions ->
+                        val enforcedByTeamPolicy = viewModel.isJoinedSeller && viewModel.currentMemberRequiresFace()
+                        val editingFaceLocked = enforcedByTeamPolicy ||
+                            (backupPrefs.managerBiometricEnabled && backupPrefs.lockEditingWithFace && !viewModel.isManagerUnlocked())
+
+                        val workingProducts = products.toMutableList()
+                        val workingCustomers = customers.toMutableList()
+                        var openedInvoice = false
+
+                        for (action in actions) {
+                            when (action.type) {
+                                com.example.ai.AssistantActionType.ADD_PRODUCT,
+                                com.example.ai.AssistantActionType.UPDATE_PRODUCT -> {
+                                    if (editingFaceLocked) {
+                                        smartAssistantViewModel.updateActionStatus(
+                                            messageId = messageId,
+                                            actionId = action.id,
+                                            status = com.example.ai.AssistantActionStatus.PENDING,
+                                            statusMessage = "اضغط «تأكيد وتنفيذ» للتحقق ببصمة المدير."
+                                        )
+                                        continue
+                                    }
+                                    smartAssistantViewModel.updateActionStatus(
+                                        messageId = messageId,
+                                        actionId = action.id,
+                                        status = com.example.ai.AssistantActionStatus.EXECUTING
+                                    )
+                                    val built = smartAssistantViewModel.buildProductFromAction(action, workingProducts)
+                                    built.onSuccess { product ->
+                                        viewModel.saveProductImmediate(product)
+                                            .onSuccess { saved ->
+                                                val idx = workingProducts.indexOfFirst { it.id == saved.id }
+                                                if (idx >= 0) workingProducts[idx] = saved else workingProducts.add(saved)
+                                                smartAssistantViewModel.updateActionStatus(
+                                                    messageId = messageId,
+                                                    actionId = action.id,
+                                                    status = com.example.ai.AssistantActionStatus.EXECUTED,
+                                                    statusMessage = if (action.type == com.example.ai.AssistantActionType.ADD_PRODUCT) {
+                                                        "تمت إضافة الصنف «${saved.name}» تلقائياً ✓"
+                                                    } else {
+                                                        "تم تعديل الصنف «${saved.name}» تلقائياً ✓"
+                                                    }
+                                                )
+                                            }
+                                            .onFailure { err ->
+                                                smartAssistantViewModel.updateActionStatus(
+                                                    messageId = messageId,
+                                                    actionId = action.id,
+                                                    status = com.example.ai.AssistantActionStatus.FAILED,
+                                                    statusMessage = err.message ?: "تعذر حفظ الصنف."
+                                                )
+                                            }
+                                    }.onFailure { err ->
+                                        smartAssistantViewModel.updateActionStatus(
+                                            messageId = messageId,
+                                            actionId = action.id,
+                                            status = com.example.ai.AssistantActionStatus.FAILED,
+                                            statusMessage = err.message ?: "تعذر تجهيز بيانات الصنف."
+                                        )
+                                    }
+                                }
+
+                                com.example.ai.AssistantActionType.ADD_CUSTOMER,
+                                com.example.ai.AssistantActionType.UPDATE_CUSTOMER -> {
+                                    if (editingFaceLocked) {
+                                        smartAssistantViewModel.updateActionStatus(
+                                            messageId = messageId,
+                                            actionId = action.id,
+                                            status = com.example.ai.AssistantActionStatus.PENDING,
+                                            statusMessage = "اضغط «تأكيد وتنفيذ» للتحقق ببصمة المدير."
+                                        )
+                                        continue
+                                    }
+                                    smartAssistantViewModel.updateActionStatus(
+                                        messageId = messageId,
+                                        actionId = action.id,
+                                        status = com.example.ai.AssistantActionStatus.EXECUTING
+                                    )
+                                    val built = smartAssistantViewModel.buildCustomerFromAction(action, workingCustomers)
+                                    built.onSuccess { customer ->
+                                        viewModel.saveCustomerImmediate(customer)
+                                            .onSuccess { saved ->
+                                                val idx = workingCustomers.indexOfFirst { it.id == saved.id }
+                                                if (idx >= 0) workingCustomers[idx] = saved else workingCustomers.add(saved)
+                                                smartAssistantViewModel.updateActionStatus(
+                                                    messageId = messageId,
+                                                    actionId = action.id,
+                                                    status = com.example.ai.AssistantActionStatus.EXECUTED,
+                                                    statusMessage = if (action.type == com.example.ai.AssistantActionType.ADD_CUSTOMER) {
+                                                        "تمت إضافة حساب «${saved.name}» تلقائياً ✓"
+                                                    } else {
+                                                        "تم تعديل حساب «${saved.name}» تلقائياً ✓"
+                                                    }
+                                                )
+                                            }
+                                            .onFailure { err ->
+                                                smartAssistantViewModel.updateActionStatus(
+                                                    messageId = messageId,
+                                                    actionId = action.id,
+                                                    status = com.example.ai.AssistantActionStatus.FAILED,
+                                                    statusMessage = err.message ?: "تعذر حفظ بيانات العميل."
+                                                )
+                                            }
+                                    }.onFailure { err ->
+                                        smartAssistantViewModel.updateActionStatus(
+                                            messageId = messageId,
+                                            actionId = action.id,
+                                            status = com.example.ai.AssistantActionStatus.FAILED,
+                                            statusMessage = err.message ?: "تعذر تجهيز بيانات العميل."
+                                        )
+                                    }
+                                }
+
+                                com.example.ai.AssistantActionType.CREATE_INVOICE -> {
+                                    smartAssistantViewModel.updateActionStatus(
+                                        messageId = messageId,
+                                        actionId = action.id,
+                                        status = com.example.ai.AssistantActionStatus.EXECUTING
+                                    )
+                                    val itemsRes = smartAssistantViewModel.buildInvoiceCartItems(
+                                        action = action,
+                                        products = workingProducts,
+                                        defaultCrateWeightKg = store.defaultCrateWeightKg
+                                    )
+                                    itemsRes.onSuccess { cart ->
+                                        val matchedCustomer = if (!action.targetId.isBlank() || !action.name.isNullOrBlank()) {
+                                            smartAssistantViewModel.findMatchingCustomer(
+                                                targetId = action.targetId,
+                                                name = action.name,
+                                                customers = workingCustomers
+                                            )
+                                        } else null
+                                        val kind = com.example.data.InvoiceKind.fromRaw(action.invoiceKind)
+                                        val sType = com.example.data.SaleType.fromRaw(action.saleType)
+                                        val payMethod = com.example.data.PaymentMethod.fromRaw(action.paymentMethod)
+                                        val paidText = action.paidAmount?.takeIf { it >= 0.0 }?.let {
+                                            com.example.data.formatInputNumber(it)
+                                        }.orEmpty()
+                                        val winIdx = viewModel.openPreparedInvoiceInPos(
+                                            invoiceKind = kind,
+                                            saleType = sType,
+                                            cartItems = cart,
+                                            selectedCustomerId = matchedCustomer?.id,
+                                            paymentMethod = payMethod,
+                                            paidStr = paidText,
+                                            notes = action.notes.orEmpty()
+                                        )
+                                        smartAssistantViewModel.updateActionStatus(
+                                            messageId = messageId,
+                                            actionId = action.id,
+                                            status = com.example.ai.AssistantActionStatus.EXECUTED,
+                                            statusMessage = "تم تجهيز الفاتورة في نافذة ${com.example.data.localizeNumber(winIdx + 1)} — راجعها واضغط حفظ."
+                                        )
+                                        openedInvoice = true
+                                    }.onFailure { err ->
+                                        smartAssistantViewModel.updateActionStatus(
+                                            messageId = messageId,
+                                            actionId = action.id,
+                                            status = com.example.ai.AssistantActionStatus.FAILED,
+                                            statusMessage = err.message ?: "تعذر تجهيز أصناف الفاتورة."
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Keep assistant sheet open so the user sees results, hears audio, and taps review button
+                    }
                 )
             },
+            onConfirmAction = { messageId, action ->
+                when (action.type) {
+                    com.example.ai.AssistantActionType.ADD_PRODUCT,
+                    com.example.ai.AssistantActionType.UPDATE_PRODUCT -> {
+                        val built = smartAssistantViewModel.buildProductFromAction(action, products)
+                        built.onSuccess { product ->
+                            requireManagerFace(ProtectedScope.EDITING) {
+                                viewModel.saveProduct(product) {
+                                    smartAssistantViewModel.updateActionStatus(
+                                        messageId = messageId,
+                                        actionId = action.id,
+                                        status = com.example.ai.AssistantActionStatus.EXECUTED,
+                                        statusMessage = "تم حفظ الصنف «${product.name}» بنجاح."
+                                    )
+                                }
+                            }
+                        }.onFailure { err ->
+                            smartAssistantViewModel.updateActionStatus(
+                                messageId = messageId,
+                                actionId = action.id,
+                                status = com.example.ai.AssistantActionStatus.FAILED,
+                                statusMessage = err.message ?: "تعذر تجهيز بيانات الصنف."
+                            )
+                        }
+                    }
+                    com.example.ai.AssistantActionType.ADD_CUSTOMER,
+                    com.example.ai.AssistantActionType.UPDATE_CUSTOMER -> {
+                        val built = smartAssistantViewModel.buildCustomerFromAction(action, customers)
+                        built.onSuccess { customer ->
+                            requireManagerFace(ProtectedScope.EDITING) {
+                                viewModel.saveCustomer(customer) {
+                                    smartAssistantViewModel.updateActionStatus(
+                                        messageId = messageId,
+                                        actionId = action.id,
+                                        status = com.example.ai.AssistantActionStatus.EXECUTED,
+                                        statusMessage = "تم حفظ حساب «${customer.name}» بنجاح."
+                                    )
+                                }
+                            }
+                        }.onFailure { err ->
+                            smartAssistantViewModel.updateActionStatus(
+                                messageId = messageId,
+                                actionId = action.id,
+                                status = com.example.ai.AssistantActionStatus.FAILED,
+                                statusMessage = err.message ?: "تعذر تجهيز بيانات العميل."
+                            )
+                        }
+                    }
+                    com.example.ai.AssistantActionType.CREATE_INVOICE -> {
+                        val itemsRes = smartAssistantViewModel.buildInvoiceCartItems(
+                            action = action,
+                            products = products,
+                            defaultCrateWeightKg = store.defaultCrateWeightKg
+                        )
+                        itemsRes.onSuccess { cart ->
+                            val matchedCustomer = if (!action.targetId.isBlank() || !action.name.isNullOrBlank()) {
+                                smartAssistantViewModel.findMatchingCustomer(action.targetId, action.name, customers)
+                            } else null
+                            viewModel.openPreparedInvoiceInPos(
+                                invoiceKind = com.example.data.InvoiceKind.fromRaw(action.invoiceKind),
+                                saleType = com.example.data.SaleType.fromRaw(action.saleType),
+                                cartItems = cart,
+                                selectedCustomerId = matchedCustomer?.id,
+                                paymentMethod = com.example.data.PaymentMethod.fromRaw(action.paymentMethod),
+                                paidStr = action.paidAmount?.takeIf { it >= 0.0 }?.let {
+                                    com.example.data.formatInputNumber(it)
+                                }.orEmpty(),
+                                notes = action.notes.orEmpty()
+                            )
+                            smartAssistantViewModel.updateActionStatus(
+                                messageId = messageId,
+                                actionId = action.id,
+                                status = com.example.ai.AssistantActionStatus.EXECUTED,
+                                statusMessage = "تم تجهيز الفاتورة في الكاشير للمراجعة والحفظ."
+                            )
+                        }.onFailure { err ->
+                            smartAssistantViewModel.updateActionStatus(
+                                messageId = messageId,
+                                actionId = action.id,
+                                status = com.example.ai.AssistantActionStatus.FAILED,
+                                statusMessage = err.message ?: "تعذر تجهيز الفاتورة."
+                            )
+                        }
+                    }
+                }
+            },
+            onCancelAction = { messageId, actionId ->
+                smartAssistantViewModel.updateActionStatus(
+                    messageId = messageId,
+                    actionId = actionId,
+                    status = com.example.ai.AssistantActionStatus.CANCELLED
+                )
+            },
+            onOpenPreparedInvoice = {
+                autoStartSmartAssistantVoice = false
+                showSmartAssistantSheet = false
+                setCurrentTab(CashierTab.POS)
+            },
             onClearChat = smartAssistantViewModel::clearConversation,
-            onDismiss = { showSmartAssistantSheet = false }
+            onDismiss = {
+                autoStartSmartAssistantVoice = false
+                showSmartAssistantSheet = false
+            }
         )
     }
 
