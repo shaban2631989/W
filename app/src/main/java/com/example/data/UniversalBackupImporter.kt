@@ -1,17 +1,25 @@
 package com.example.data
 
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
 import android.util.Xml
+import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
+import java.io.File
 import java.io.StringReader
 import java.nio.charset.Charset
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Unified backup importer supporting all formats:
+ * - SQLite databases (.db, .sqlite, SQLite format 3)
  * - JSON (.json)
  * - Excel OOXML (.xlsx)
  * - PDF (.pdf backup exported with embedded payload)
- * - ZIP archives (.zip containing JSON / Excel / PDF / CSV / XML)
+ * - ZIP archives (.zip containing JSON / Excel / PDF / CSV / XML / SQLite)
  * - SpreadsheetML / Custom XML (.xml)
  * - CSV / TSV (.csv, .tsv, .txt — single or multi-sheet, UTF-8 / UTF-16 / Windows-1256)
  */
@@ -24,6 +32,11 @@ object UniversalBackupImporter {
     private fun parseInternal(bytes: ByteArray, fileNameHint: String, depth: Int): Result<String> {
         if (bytes.isEmpty()) {
             return Result.failure(IllegalArgumentException("الملف المحدد فارغ."))
+        }
+
+        // 0. SQLite database (SQLite format 3 header)
+        if (bytes.size >= 16 && runCatching { String(bytes, 0, 15, Charsets.US_ASCII) == "SQLite format 3" }.getOrDefault(false)) {
+            return parseSqliteDatabaseToJson(bytes)
         }
 
         // 1. PDF (%PDF)
@@ -401,4 +414,68 @@ object UniversalBackupImporter {
         val header = rows.firstOrNull() ?: return null
         return detectSheetNameByHeaderRow(header) ?: matchKnownSheetTitle(fileNameHint)
     }
+
+    private fun parseSqliteDatabaseToJson(bytes: ByteArray): Result<String> = runCatching {
+        val tmpFile = File.createTempFile("import_db_", ".db")
+        try {
+            tmpFile.writeBytes(bytes)
+            val db = SQLiteDatabase.openDatabase(
+                tmpFile.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY
+            )
+            val root = JSONObject().apply {
+                put("schemaVersion", 1)
+                put("app", "كاشير بلس للدواجن")
+                put("triggerEvent", "SQLite Import")
+                put("exportedAt", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US).format(Date()))
+            }
+
+            val tables = mutableListOf<String>()
+            db.rawQuery("SELECT name FROM sqlite_master WHERE type='table';", null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    tables.add(cursor.getString(0).orEmpty())
+                }
+            }
+
+            fun queryTableToJSONArray(possibleNames: List<String>): JSONArray {
+                val tableName = tables.firstOrNull { t -> possibleNames.any { it.equals(t, ignoreCase = true) } }
+                    ?: return JSONArray()
+                val arr = JSONArray()
+                db.rawQuery("SELECT * FROM $tableName", null)?.use { cursor ->
+                    val colNames = cursor.columnNames
+                    while (cursor.moveToNext()) {
+                        val obj = JSONObject()
+                        for (i in colNames.indices) {
+                            val col = colNames[i]
+                            val valObj = when (cursor.getType(i)) {
+                                Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(i)
+                                Cursor.FIELD_TYPE_FLOAT -> cursor.getDouble(i)
+                                Cursor.FIELD_TYPE_STRING -> cursor.getString(i)
+                                Cursor.FIELD_TYPE_BLOB -> runCatching { String(cursor.getBlob(i)) }.getOrNull() ?: ""
+                                else -> cursor.getString(i) ?: ""
+                            }
+                            obj.put(col, valObj)
+                        }
+                        arr.put(obj)
+                    }
+                }
+                return arr
+            }
+
+            root.put("products", queryTableToJSONArray(listOf("products", "items", "poultry_products", "product", "goods")))
+            root.put("customers", queryTableToJSONArray(listOf("customers", "clients", "customer", "client")))
+            root.put("invoices", queryTableToJSONArray(listOf("invoices", "bills", "invoice", "sales")))
+            root.put("expenses", queryTableToJSONArray(listOf("expenses", "expense", "mortality", "losses")))
+            root.put("payments", queryTableToJSONArray(listOf("payments", "customer_payments", "receipts", "transactions")))
+
+            db.close()
+            tmpFile.delete()
+            root.toString(2)
+        } catch (e: Exception) {
+            tmpFile.delete()
+            throw IllegalArgumentException("تعذر قراءة قاعدة بيانات SQLite: ${e.message}", e)
+        }
+    }
 }
+

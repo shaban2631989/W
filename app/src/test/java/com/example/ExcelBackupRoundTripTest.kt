@@ -317,4 +317,124 @@ class ExcelBackupRoundTripTest {
         assertEquals(1, xmlJson.getJSONArray("products").length())
         assertEquals("بط مسكوفي", xmlJson.getJSONArray("products").getJSONObject(0).getString("name"))
     }
+
+    @Test
+    fun `generateCompatibleBackupFileForUser`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val backupManager = BackupManager(context)
+        val now = com.google.firebase.Timestamp(java.util.Date())
+
+        val store = StoreSettings(storeName = "كاشير بلس للدواجن", phone = "01000000000", currency = "ج.م", defaultCrateWeightKg = 5.0)
+        val products = listOf(
+            PoultryProduct(
+                id = "prod_1",
+                name = "فراخ بيضاء متميزة",
+                category = PoultryCategory.WHITE.name,
+                retailPricePerKg = 95.0,
+                wholesalePricePerKg = 88.0,
+                costPerKg = 80.0,
+                stockBirds = 120,
+                stockKg = 260.0,
+                lowStockBirds = 15,
+                notes = "مستورد ومعدل ليطابق كاشير بلس"
+            ),
+            PoultryProduct(
+                id = "prod_2",
+                name = "فراخ ساسو حمراء",
+                category = PoultryCategory.SASSO.name,
+                retailPricePerKg = 115.0,
+                wholesalePricePerKg = 108.0,
+                costPerKg = 98.0,
+                stockBirds = 80,
+                stockKg = 185.0,
+                lowStockBirds = 10,
+                notes = "مستورد ومعدل ليطابق كاشير بلس"
+            )
+        )
+        val customers = listOf(
+            Customer(
+                id = "cust_1",
+                name = "شركة التوحيد لتجارة الدواجن",
+                phone = "01112223344",
+                customerType = CustomerType.WHOLESALE.name,
+                debtBalance = 500.0,
+                totalPurchases = 4500.0,
+                notes = "عميل جملة منتظم"
+            )
+        )
+        val invoices = listOf(
+            Invoice(
+                id = "inv_1",
+                invoiceNumber = "INV-2027-001",
+                invoiceKind = InvoiceKind.SALE.name,
+                saleType = SaleType.RETAIL.name,
+                customerId = "cust_1",
+                customerName = "شركة التوحيد لتجارة الدواجن",
+                paymentMethod = PaymentMethod.CASH.name,
+                status = InvoiceStatus.COMPLETED.name,
+                items = listOf(
+                    InvoiceLineItem(
+                        productId = "prod_1",
+                        productName = "فراخ بيضاء متميزة",
+                        birdCount = 10,
+                        crateCount = 1,
+                        tarePerCrateKg = 5.0,
+                        grossWeightKg = 27.0,
+                        tareWeightKg = 5.0,
+                        netWeightKg = 22.0,
+                        pricePerKg = 95.0,
+                        costPerKg = 80.0,
+                        lineTotal = 2090.0
+                    )
+                ),
+                totalBirds = 10,
+                totalGrossKg = 27.0,
+                totalTareKg = 5.0,
+                totalNetKg = 22.0,
+                subtotal = 2090.0,
+                discount = 0.0,
+                totalAmount = 2090.0,
+                paidAmount = 2090.0,
+                remainingAmount = 0.0,
+                estimatedCost = 1760.0,
+                createdAt = now
+            )
+        )
+        val expenses = listOf(
+            Expense(
+                id = "exp_1",
+                title = "مصروفات نقل وعلف",
+                category = ExpenseCategory.FEED.name,
+                amount = 300.0,
+                mortalityBirds = 0,
+                mortalityKg = 0.0,
+                createdAt = now
+            )
+        )
+        val payments = listOf(
+            CustomerPayment(
+                id = "pay_1",
+                customerId = "cust_1",
+                customerName = "شركة التوحيد لتجارة الدواجن",
+                amount = 500.0,
+                paymentMethod = PaymentMethod.CASH.name,
+                paymentKind = PaymentKind.COLLECTION.name,
+                createdAt = now
+            )
+        )
+
+        val jsonString = backupManager.buildBackupJson(
+            store = store,
+            products = products,
+            customers = customers,
+            invoices = invoices,
+            expenses = expenses,
+            payments = payments,
+            triggerEvent = "تصدير نسخة متوافقة معدلة"
+        )
+
+        val file = java.io.File(context.cacheDir, "cashier_plus_poultry_compatible_backup.json")
+        file.writeText(jsonString, Charsets.UTF_8)
+        assertTrue(file.exists() && file.length() > 0)
+    }
 }

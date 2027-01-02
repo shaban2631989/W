@@ -866,10 +866,14 @@ class SmartAssistantViewModel : ViewModel() {
         payments: List<CustomerPayment>,
         context: Context? = null,
         customApiKey: String = "",
-        onAutoExecuteActions: (suspend (messageId: String, actions: List<AssistantActionProposal>) -> Unit)? = null
+        onAutoExecuteActions: (suspend (messageId: String, actions: List<AssistantActionProposal>) -> Unit)? = null,
+        onCompleted: ((success: Boolean) -> Unit)? = null
     ) {
         val cleanQuestion = question.trim()
-        if (cleanQuestion.isEmpty()) return
+        if (cleanQuestion.isEmpty()) {
+            onCompleted?.invoke(false)
+            return
+        }
         val trimmedUserKey = customApiKey.trim()
 
         _messages.value = _messages.value + AssistantChatMessage(isUser = true, text = cleanQuestion)
@@ -885,6 +889,7 @@ class SmartAssistantViewModel : ViewModel() {
                         isError = true
                     )
                     _uiState.value = AssistantUiState.Error(initResult.message)
+                    onCompleted?.invoke(false)
                     return
                 }
                 is FirebaseInitResult.Failed -> {
@@ -894,6 +899,7 @@ class SmartAssistantViewModel : ViewModel() {
                         isError = true
                     )
                     _uiState.value = AssistantUiState.Error(initResult.message)
+                    onCompleted?.invoke(false)
                     return
                 }
             }
@@ -966,21 +972,25 @@ class SmartAssistantViewModel : ViewModel() {
                         if (proposals.isNotEmpty() && onAutoExecuteActions != null) {
                             onAutoExecuteActions(assistantMessage.id, proposals)
                         }
+                        onCompleted?.invoke(true)
                     } else {
                         val emptyMsg = "لم يُرجع المساعد الذكي إجابة. يرجى المحاولة مرة أخرى."
                         _messages.value = _messages.value + AssistantChatMessage(isUser = false, text = emptyMsg, isError = true)
                         _uiState.value = AssistantUiState.Error(emptyMsg)
+                        onCompleted?.invoke(false)
                     }
                 } else {
                     val emptyMsg = "لم يُرجع المساعد الذكي إجابة. يرجى المحاولة مرة أخرى."
                     _messages.value = _messages.value + AssistantChatMessage(isUser = false, text = emptyMsg, isError = true)
                     _uiState.value = AssistantUiState.Error(emptyMsg)
+                    onCompleted?.invoke(false)
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Assistant request timed out", e)
                 val msg = "انتهت مهلة الاتصال بالمساعد الذكي. تحقق من الإنترنت وأعد المحاولة."
                 _messages.value = _messages.value + AssistantChatMessage(isUser = false, text = msg, isError = true)
                 _uiState.value = AssistantUiState.Error(msg)
+                onCompleted?.invoke(false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: UserApiKeyException) {
@@ -995,6 +1005,7 @@ class SmartAssistantViewModel : ViewModel() {
                 }
                 _messages.value = _messages.value + AssistantChatMessage(isUser = false, text = msg, isError = true)
                 _uiState.value = AssistantUiState.Error(msg)
+                onCompleted?.invoke(false)
             } catch (e: Exception) {
                 Log.e(TAG, "Assistant generation failed", e)
                 val raw = e.message.orEmpty().lowercase()
@@ -1023,6 +1034,7 @@ class SmartAssistantViewModel : ViewModel() {
                 }
                 _messages.value = _messages.value + AssistantChatMessage(isUser = false, text = msg, isError = true)
                 _uiState.value = AssistantUiState.Error(msg)
+                onCompleted?.invoke(false)
             }
         }
     }

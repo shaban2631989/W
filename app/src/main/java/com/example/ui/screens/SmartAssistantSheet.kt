@@ -10,7 +10,6 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import java.util.Locale
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -95,6 +94,7 @@ import com.example.ai.AssistantActionStatus
 import com.example.ai.AssistantActionType
 import com.example.ai.AssistantChatMessage
 import com.example.ai.AssistantUiState
+import com.example.ai.applyTtsPreferences
 import com.example.data.CustomerType
 import com.example.data.InvoiceKind
 import com.example.data.PaymentMethod
@@ -129,6 +129,12 @@ fun SmartAssistantSheet(
     onOpenPreparedInvoice: () -> Unit = {},
     autoStartVoice: Boolean = false,
     onAutoStartVoiceConsumed: () -> Unit = {},
+    voiceEnabledDefault: Boolean = true,
+    voiceLocale: String = "ar-EG",
+    voiceName: String = "",
+    voiceRate: Float = 1.0f,
+    voicePitch: Float = 1.0f,
+    onToggleVoiceEnabled: ((Boolean) -> Unit)? = null,
     onClearChat: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -141,14 +147,14 @@ fun SmartAssistantSheet(
     var ttsInstance by remember { mutableStateOf<TextToSpeech?>(null) }
     var currentlySpeakingId by remember { mutableStateOf<String?>(null) }
     var lastAutoSpokenId by remember { mutableStateOf<String?>(null) }
-    var voiceNarrationEnabled by remember { mutableStateOf(true) }
+    var voiceNarrationEnabled by remember(voiceEnabledDefault) { mutableStateOf(voiceEnabledDefault) }
     val isBusy = uiState is AssistantUiState.Loading || uiState is AssistantUiState.Streaming
 
-    val speechIntent = remember {
+    val speechIntent = remember(voiceLocale) {
         Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-EG")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-EG")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, voiceLocale.ifBlank { "ar-EG" })
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, voiceLocale.ifBlank { "ar-EG" })
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PROMPT, "تحدث بالأمر أو السؤال للمساعد الذكي...")
         }
@@ -252,27 +258,25 @@ fun SmartAssistantSheet(
         var localTts: TextToSpeech? = null
         localTts = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val localeAr = Locale("ar")
-                val langResult = localTts?.setLanguage(localeAr)
-                if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    localTts?.setLanguage(Locale("ar", "EG"))
+                localTts?.let { engine ->
+                    applyTtsPreferences(engine, voiceLocale, voiceName, voiceRate, voicePitch)
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            currentlySpeakingId = utteranceId
+                        }
+                        override fun onDone(utteranceId: String?) {
+                            if (currentlySpeakingId == utteranceId) {
+                                currentlySpeakingId = null
+                            }
+                        }
+                        override fun onError(utteranceId: String?) {
+                            if (currentlySpeakingId == utteranceId) {
+                                currentlySpeakingId = null
+                            }
+                        }
+                    })
+                    ttsInstance = engine
                 }
-                localTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        currentlySpeakingId = utteranceId
-                    }
-                    override fun onDone(utteranceId: String?) {
-                        if (currentlySpeakingId == utteranceId) {
-                            currentlySpeakingId = null
-                        }
-                    }
-                    override fun onError(utteranceId: String?) {
-                        if (currentlySpeakingId == utteranceId) {
-                            currentlySpeakingId = null
-                        }
-                    }
-                })
-                ttsInstance = localTts
             }
         }
         onDispose {
@@ -284,12 +288,21 @@ fun SmartAssistantSheet(
         }
     }
 
+    LaunchedEffect(ttsInstance, voiceLocale, voiceName, voiceRate, voicePitch) {
+        ttsInstance?.let { engine ->
+            applyTtsPreferences(engine, voiceLocale, voiceName, voiceRate, voicePitch)
+        }
+    }
+
     val speakMessage: (id: String, rawText: String) -> Unit = { id, rawText ->
         if (currentlySpeakingId == id) {
             ttsInstance?.stop()
             currentlySpeakingId = null
         } else {
             ttsInstance?.stop()
+            ttsInstance?.let { engine ->
+                applyTtsPreferences(engine, voiceLocale, voiceName, voiceRate, voicePitch)
+            }
             val clean = rawText
                 .replace(Regex("[*#_`~>•-]"), " ")
                 .replace(Regex("\\s+"), " ")
@@ -435,8 +448,10 @@ fun SmartAssistantSheet(
                 }
                 IconButton(
                     onClick = {
-                        voiceNarrationEnabled = !voiceNarrationEnabled
-                        if (!voiceNarrationEnabled) {
+                        val next = !voiceNarrationEnabled
+                        voiceNarrationEnabled = next
+                        onToggleVoiceEnabled?.invoke(next)
+                        if (!next) {
                             ttsInstance?.stop()
                             currentlySpeakingId = null
                         }

@@ -128,6 +128,8 @@ import com.example.data.SyncStatusUi
 import com.example.data.formatDateTime
 import com.example.data.formatFileStamp
 import com.example.data.localizeNumber
+import com.example.ai.findArabicRegionOption
+import com.example.ui.components.AssistantVoiceSettingsPanel
 import com.example.ui.components.BulkPriceEditorSheet
 import com.example.ui.components.CustomThemeColorsSheet
 import com.example.ui.theme.AmberWholesale
@@ -1113,17 +1115,38 @@ fun SettingsScreen(
             }
         }
 
-        // Section 4.5: Smart Assistant Gemini API Key
+        // Section 4.5: Smart Assistant Voice & Gemini Settings
         item {
+            val activeVoiceRegion = remember(prefs.assistantVoiceLocale) {
+                findArabicRegionOption(prefs.assistantVoiceLocale).shortLabel
+            }
+            val aiSubtitle = buildString {
+                if (prefs.assistantVoiceEnabled) append("الصوت: $activeVoiceRegion")
+                else append("النطق الصوتي معطّل")
+                append(" • ")
+                append(if (prefs.geminiUserApiKey.isNotBlank()) "مفتاح خاص مفعّل" else "الوضع التلقائي")
+            }
             CollapsibleSettingsSection(
-                title = "المساعد الذكي (مفتاح Gemini الخاص)",
-                subtitle = if (prefs.geminiUserApiKey.isNotBlank()) "مفتاح خاص مفعّل" else "الوضع التلقائي الافتراضي",
+                title = "المساعد الذكي والصوت واللغة",
+                subtitle = aiSubtitle,
                 icon = Icons.Rounded.AutoAwesome,
                 iconTint = MaterialTheme.colorScheme.primary,
                 expanded = SettingsSection.SMART_AI in expandedSections,
                 onToggle = { toggleSection(SettingsSection.SMART_AI) },
                 testTag = "settings_section_smart_ai"
             ) {
+                AssistantVoiceSettingsPanel(
+                    prefs = prefs,
+                    onUpdatePrefs = onUpdatePrefs
+                )
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "مفتاح Gemini الخاص (اختياري)",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                )
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = "إذا كان حقل المفتاح فارغاً، يستخدم التطبيق التحقق التلقائي (يعمل داخل AI Studio أو عند النشر على متجر Play). لتشغيل المساعد الذكي مباشرة على أي نسخة APK مثبتة على الهاتف، أضف مفتاح Gemini المجاني الخاص بك هنا.",
                     style = MaterialTheme.typography.bodySmall,

@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -93,6 +94,11 @@ data class BackupPreferences(
     val overdueGraceDays: Int = 7,
     val showOverdueBanner: Boolean = true,
     val geminiUserApiKey: String = "",
+    val assistantVoiceEnabled: Boolean = true,
+    val assistantVoiceLocale: String = "ar-EG",
+    val assistantVoiceName: String = "",
+    val assistantVoiceRate: Float = 1.0f,
+    val assistantVoicePitch: Float = 1.0f,
     val managerBiometricEnabled: Boolean = true,
     val lockEditingWithFace: Boolean = true,
     val lockAppWithFace: Boolean = true,
@@ -179,6 +185,11 @@ class BackupSettingsStore(private val context: Context) {
         val OVERDUE_GRACE_DAYS = intPreferencesKey("app_overdue_grace_days")
         val SHOW_OVERDUE_BANNER = booleanPreferencesKey("app_show_overdue_banner")
         val GEMINI_USER_API_KEY = stringPreferencesKey("gemini_user_api_key")
+        val ASSISTANT_VOICE_ENABLED = booleanPreferencesKey("assistant_voice_enabled")
+        val ASSISTANT_VOICE_LOCALE = stringPreferencesKey("assistant_voice_locale")
+        val ASSISTANT_VOICE_NAME = stringPreferencesKey("assistant_voice_name")
+        val ASSISTANT_VOICE_RATE = floatPreferencesKey("assistant_voice_rate")
+        val ASSISTANT_VOICE_PITCH = floatPreferencesKey("assistant_voice_pitch")
         val MGR_BIO_ENABLED = booleanPreferencesKey("mgr_bio_enabled")
         val MGR_LOCK_EDITING = booleanPreferencesKey("mgr_lock_editing")
         val MGR_LOCK_APP = booleanPreferencesKey("mgr_lock_app")
@@ -239,6 +250,11 @@ class BackupSettingsStore(private val context: Context) {
             overdueGraceDays = prefs[Keys.OVERDUE_GRACE_DAYS] ?: 7,
             showOverdueBanner = prefs[Keys.SHOW_OVERDUE_BANNER] ?: true,
             geminiUserApiKey = prefs[Keys.GEMINI_USER_API_KEY] ?: "",
+            assistantVoiceEnabled = prefs[Keys.ASSISTANT_VOICE_ENABLED] ?: true,
+            assistantVoiceLocale = prefs[Keys.ASSISTANT_VOICE_LOCALE] ?: "ar-EG",
+            assistantVoiceName = prefs[Keys.ASSISTANT_VOICE_NAME] ?: "",
+            assistantVoiceRate = (prefs[Keys.ASSISTANT_VOICE_RATE] ?: 1.0f).coerceIn(0.5f, 1.8f),
+            assistantVoicePitch = (prefs[Keys.ASSISTANT_VOICE_PITCH] ?: 1.0f).coerceIn(0.5f, 1.6f),
             managerBiometricEnabled = prefs[Keys.MGR_BIO_ENABLED] ?: true,
             lockEditingWithFace = prefs[Keys.MGR_LOCK_EDITING] ?: true,
             lockAppWithFace = prefs[Keys.MGR_LOCK_APP] ?: true,
@@ -304,6 +320,11 @@ class BackupSettingsStore(private val context: Context) {
             prefs[Keys.OVERDUE_GRACE_DAYS] = updated.overdueGraceDays.coerceIn(1, 365)
             prefs[Keys.SHOW_OVERDUE_BANNER] = updated.showOverdueBanner
             prefs[Keys.GEMINI_USER_API_KEY] = updated.geminiUserApiKey.trim().take(256)
+            prefs[Keys.ASSISTANT_VOICE_ENABLED] = updated.assistantVoiceEnabled
+            prefs[Keys.ASSISTANT_VOICE_LOCALE] = updated.assistantVoiceLocale.trim().take(16).ifEmpty { "ar-EG" }
+            prefs[Keys.ASSISTANT_VOICE_NAME] = updated.assistantVoiceName.trim().take(128)
+            prefs[Keys.ASSISTANT_VOICE_RATE] = updated.assistantVoiceRate.coerceIn(0.5f, 1.8f)
+            prefs[Keys.ASSISTANT_VOICE_PITCH] = updated.assistantVoicePitch.coerceIn(0.5f, 1.6f)
             prefs[Keys.MGR_BIO_ENABLED] = updated.managerBiometricEnabled
             prefs[Keys.MGR_LOCK_EDITING] = updated.lockEditingWithFace
             prefs[Keys.MGR_LOCK_APP] = updated.lockAppWithFace
